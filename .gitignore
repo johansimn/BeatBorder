@@ -9,3 +9,6 @@ tools/gh-download/
 .DS_Store
 # Screenshot used while tuning palettes
 palette-comparison.png
+# Windows build output
+windows/bin/
+windows/obj/

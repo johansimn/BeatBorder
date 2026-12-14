@@ -1,6 +1,6 @@
 # Rimshot
 
-A neon glow around the edges of your Mac's screen. It takes its colors from the album art of whatever
+A neon glow around the edges of your Mac's (or PC's) screen. It takes its colors from the album art of whatever
 you're playing in Spotify or Apple Music, and it moves with the music: kicks flash it, the bass swells
 it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up
 around the notch).
@@ -18,6 +18,23 @@ You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Appl
 3. The welcome window explains the two permissions and asks for each one when you press its
    button: reading your music app (for the song and its album colors) and System Audio Recording
    (Rimshot listens to Spotify and Apple Music only, to find the beat; nothing is recorded or saved).
+
+## Windows (preview)
+
+Rimshot also runs on **Windows 10 (version 2004 or newer) and Windows 11**. Grab
+**Rimshot-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
+[Windows release](../../releases/tag/v1.2-windows), unzip it anywhere and run **Rimshot.exe**.
+SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
+
+It lives in the tray next to the clock: click the icon to turn the light on or off, right-click it for
+everything else (animation, colors, glow, width, beat punch, beat delay, quality, music source,
+displays, moving lights, equalizer edges, Reduce Flashing, hide from screenshots, start with Windows).
+It uses the same beat detector, light engine and album colors as the Mac app. The song and cover come
+from Windows' media controls, and the beat from a capture of Spotify's or Apple Music's own sound
+(nothing is recorded or saved). With Bluetooth headphones, set Beat Delay to +200 ms.
+
+The Windows version is new and hasn't been tested on many PCs yet. If something's off, the log is
+under right-click → More → Open Log Folder.
 
 ## Using it
 
@@ -85,6 +102,11 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
   with the frame rate dropped whenever nothing needs to move.
 
 ## Build from source
+
+Windows: `dotnet publish windows/Rimshot.Windows.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
+(.NET 8 SDK; it builds on a Mac too).
+
+Mac:
 
 Needs the Xcode Command Line Tools only.
 
