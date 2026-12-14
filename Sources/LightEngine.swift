@@ -1,64 +1,12 @@
 import AppKit
-import os
-
-/// What the audio analyser has heard most recently. Written from the audio queue, read by the
-/// render loop. Times are in `CACurrentMediaTime()` seconds.
-struct BeatSnapshot {
-    /// The last few beats, newest last. Beats are stamped with output latency, so the newest one
-    /// can still be in the future (e.g. on AirPods) and the renderer must not show it early.
-    var beatTimes: (Double, Double, Double, Double) = (-100, -100, -100, -100)
-    var beatStrengths: (Float, Float, Float, Float) = (0, 0, 0, 0)
-    var beatCount: UInt64 = 0
-    var accentTime: Double = -100   // last snare/clap-type hit (also latency-stamped)
-    var period: Double = 0          // seconds per beat from the tempo tracker, 0 while unknown
-    var gridTime: Double = 0        // a beat on the tempo grid (latency-stamped)
-    var tempoConfidence: Float = 0  // 0..1
-    var accentStrength: Float = 0
-    var level: Float = 0            // loudness relative to the recent peak, 0..1
-    var power: Float = 0            // absolute loudness (mean square), for drop detection
-    var breath: Float = 0           // bass energy relative to its own average, 0..1
-    var lastSoundTime: Double = -100
-    /// Spectrum in 24 log-spaced bands (40 Hz–14 kHz), each 0..1 against its own recent peak.
-    /// Inline storage, so the audio thread never allocates when it writes them.
-    var bands = InlineArray<24, Float>(repeating: 0)
-
-    mutating func addBeat(at time: Double, strength: Float) {
-        beatTimes = (beatTimes.1, beatTimes.2, beatTimes.3, time)
-        beatStrengths = (beatStrengths.1, beatStrengths.2, beatStrengths.3, strength)
-        beatCount &+= 1
-    }
-
-    /// A detected beat within `window` seconds of `time`, if any.
-    func beat(near time: Double, within window: Double) -> (time: Double, strength: Float)? {
-        let t = [beatTimes.0, beatTimes.1, beatTimes.2, beatTimes.3]
-        let s = [beatStrengths.0, beatStrengths.1, beatStrengths.2, beatStrengths.3]
-        for i in (0..<4).reversed() where abs(t[i] - time) < window { return (t[i], s[i]) }
-        return nil
-    }
-
-    /// The most recent beat that has already happened at `now`.
-    func latestBeat(before now: Double) -> (time: Double, strength: Float)? {
-        let t = [beatTimes.3, beatTimes.2, beatTimes.1, beatTimes.0]
-        let s = [beatStrengths.3, beatStrengths.2, beatStrengths.1, beatStrengths.0]
-        for i in 0..<4 where t[i] <= now { return (t[i], s[i]) }
-        return nil
-    }
-}
-
-final class BeatState: @unchecked Sendable {
-    static let shared = BeatState()
-    private let lock = OSAllocatedUnfairLock(initialState: BeatSnapshot())
-
-    func update(_ body: (inout BeatSnapshot) -> Void) {
-        lock.withLock { body(&$0) }
-    }
-
-    var snapshot: BeatSnapshot { lock.withLock { $0 } }
-}
+import MediaAccessibility
 
 /// One frame's worth of lighting parameters, shared by every display.
 struct LightFrame {
-    var colors: [SIMD3<Float>] = []
+    /// The palette as a 256-stop ring around the rim (gamma-encoded sRGB), already blended in
+    /// OKLab with each colour holding its own stretch. Changes only while colours move.
+    var lut: [SIMD4<Float>] = []
+    var lutVersion = 0
     var intensity: Float = 0
     var thickness: Float = 40     // points
     var phase: Float = 0
@@ -75,14 +23,25 @@ struct LightFrame {
 
 /// Owns the animation state (gradient rotation, palette crossfades, beat envelope) so that every
 /// display shows exactly the same light, no matter how many display links ask for a frame.
+///
+/// Times passed to `frame(at:)` are *display* times: when the frame will be on the glass. Beats are
+/// stamped for when they're heard, so comparing the two puts the flash on the sound.
 @MainActor
 final class LightEngine {
     static let shared = LightEngine()
 
     static let fallbackPalette: [NSColor] = [NSColor(hex: 0x7F5AF0), NSColor(hex: 0x2CB1FF), NSColor(hex: 0xFF6AD5)]
+    static let lutSize = 256
 
-    private var targetColors: [SIMD3<Float>] = LightEngine.fallbackPalette.map(\.rgb)
-    private var colors: [SIMD3<Float>] = LightEngine.fallbackPalette.map(\.rgb)
+    private var targetColors: [SIMD3<Float>] = []
+    private var albumPalette: [Palette.Region] = []
+    private(set) var balancesAlbumColors = false
+    private var lutTarget: [OKLab] = []
+    private var lutNow: [OKLab] = []
+    private var lutRGB: [SIMD4<Float>] = []
+    private var lutVersion = 0
+    private var paletteLuminance: Float = 0.6   // mean relative luminance of the palette
+    private var paletteIsRed = false            // saturated red dominates (stricter flash rule)
 
     private var lastTime: Double = 0
     private var phase: Double = 0
@@ -92,11 +51,7 @@ final class LightEngine {
     private var level: Float = 0
     private var master: Float = 0          // fades the whole light in and out
     private var kick: Float = 0            // extra gradient speed after a beat
-    private var lastSeenBeat: Double = -100
-    private var tempo: Double = 0              // seconds per beat while the tempo is confident
-    private var lastGridIndex: Double = .nan
-    private var gridHits: UInt8 = 0            // last 8 grid beats, 1 = a kick landed on it
-    private var gridHitCount = 0
+    private var tempo: Double = 0          // seconds per beat while the tempo is confident
     private var eq = [Float](repeating: 0, count: 24)
     private var eqSlow = [Float](repeating: 0, count: 24)   // slower follower, for per-band transients
     private var eqAmount: Float = 0
@@ -104,9 +59,31 @@ final class LightEngine {
     private var colorStepTarget: Double = 0
     private var shortPower: Float = 0
     private var longPower: Float = 0
-    private var musicSince: Double = -1          // when the current stretch of music started
+    private var musicSince: Double = -1        // when the current stretch of music started
+    private var lastMusic: Double = -100       // last time music drove the light
     private var drop: Float = 0
     private var lastDrop: Double = -100
+    private var rest: Float = 1                // 0 = alive, 1 = resting (static glow, nothing drawn)
+    private var awakeUntil: Double = 0         // keep drawing until then, though nothing is heard yet
+
+    // Beat envelope. One attack per beat: either the predicted grid beat or a detected kick,
+    // never both (a late detection of a beat the grid already flashed only confirms it).
+    private var attackTime: Double = -100
+    private var attackStrength: Float = 0
+    private var lastKickSeen: Double = -100
+    private var kickStrength: Float = 0.7      // recent kicks' typical strength, for predicted beats
+    private var lastGridIndex: Double = .nan
+    private var gridHits: UInt8 = 0            // last 8 grid beats, 1 = a kick landed on it
+    private var gridHitCount = 0
+    private var gridMissRun = 0                // grid beats in a row with no kick
+    private var smoothedPulse: Float = 0       // for the gentle attack in Reduce Flashing
+    private var predictedUpTo: Double = 0      // pattern predictions already made up to this time
+    private var pendingPattern: Double?        // the last pattern prediction, checked once it passes
+    private var patternMisses = 0
+
+    private var flash = FlashGovernor()
+    private var dimFlashing = false
+    private var dimFlashingChecked: Double = -100
 
     private var gridHitRate: Float {
         gridHitCount < 4 ? 0 : Float(gridHits.nonzeroBitCount) / Float(min(gridHitCount, 8))
@@ -115,8 +92,48 @@ final class LightEngine {
     private func recordGridHit(_ hit: Bool) {
         gridHits = (gridHits << 1) | (hit ? 1 : 0)
         gridHitCount += 1
+        gridMissRun = hit ? 0 : gridMissRun + 1
     }
+
     private var frame = LightFrame()
+
+    /// Whether the kick at `k` repeats a pattern: kicks also one and two bars (or half-bars) before it.
+    private func patternRepeats(_ k: Double, _ beat: BeatSnapshot) -> Bool {
+        for bars in [4.0, 2.0] {
+            let L = bars * beat.period
+            if beat.beat(near: k - L, within: 0.035) != nil, beat.beat(near: k - 2 * L, within: 0.035) != nil { return true }
+        }
+        return false
+    }
+
+    /// Fires a predicted kick when a repeating pattern says one is due by `limit`.
+    private func predictPattern(_ beat: BeatSnapshot, upTo limit: Double) {
+        let from = max(predictedUpTo, limit - 0.1)
+        predictedUpTo = limit
+        var due: (time: Double, strength: Float)?
+        for i in 0..<beat.kicks.times.count {
+            let k = beat.kicks.times[i]
+            guard k > -99 else { continue }
+            for bars in [4.0, 2.0] {
+                let L = bars * beat.period
+                let p = k + L
+                guard p > from, p <= limit else { continue }
+                if beat.beat(near: k - L, within: 0.035) != nil, due == nil || p < due!.time {
+                    due = (p, beat.kicks.strengths[i])
+                }
+            }
+        }
+        guard let p = due, abs(p.time - attackTime) > 0.07, p.time > attackTime else { return }
+        attackTime = p.time
+        attackStrength = p.strength
+        pendingPattern = p.time
+    }
+
+    /// Keep the frames coming until display time `time` even though nothing is heard yet. Sound is
+    /// captured up to the output latency (3 s on AirPlay) before it's heard, so the light that wakes
+    /// when capture first hears it must keep drawing until the sound reaches the listener, or it
+    /// would look, find silence, and go straight back to rest.
+    func stayAwake(until time: Double) { awakeUntil = max(awakeUntil, time) }
 
     /// Whether beat-synced audio is currently driving the light.
     private(set) var hearingMusic = false
@@ -124,35 +141,86 @@ final class LightEngine {
     /// How often the display links should fire right now. 0 means nothing is moving.
     private(set) var wantedFrameRate: Float = 60
 
-    func setPalette(_ palette: [NSColor]) {
-        var p = palette.map(\.rgb)
-        if p.isEmpty { p = LightEngine.fallbackPalette.map(\.rgb) }
-        if p.count > 6 { p = Array(p.prefix(6)) }
-        targetColors = p
+    init() {
+        setPalette(LightEngine.fallbackPalette)
+        lutNow = lutTarget
+        lutRGB = lutNow.map { let c = $0.displayP3; return SIMD4(c.x, c.y, c.z, 1) }
+        lutVersion = 1
     }
 
-    /// Advances the animation to `now` (idempotent for repeated calls with the same time) and returns the frame.
+    func setPalette(_ palette: [NSColor]) {
+        var p = palette.map(\.p3)
+        if p.isEmpty { p = LightEngine.fallbackPalette.map(\.p3) }
+        if p.count > 6 { p = Array(p.prefix(6)) }
+        guard balancesAlbumColors || p != targetColors else { return }
+        balancesAlbumColors = false
+        albumPalette = []
+        targetColors = p
+        setRing(Self.ring(p))
+    }
+
+    func setAlbumPalette(_ palette: [Palette.Region]) {
+        guard !palette.isEmpty, !balancesAlbumColors || palette != albumPalette else { return }
+        balancesAlbumColors = true
+        albumPalette = palette
+        setRing(Palette.ring(palette, count: Self.lutSize))
+    }
+
+    private func setRing(_ ring: [OKLab]) {
+        lutTarget = ring
+        let lin = ring.map(\.linearP3)
+        paletteLuminance = lin.map { 0.2126 * $0.x + 0.7152 * $0.y + 0.0722 * $0.z }.reduce(0, +) / Float(lin.count)
+        // Saturated red: red carries 80% or more of the linear light of at least one main colour.
+        paletteIsRed = lin.contains { $0.x / max($0.x + $0.y + $0.z, 1e-4) >= 0.8 }
+    }
+
+    /// The palette spread around the rim in `lutSize` stops: each colour holds its own stretch and
+    /// hands over to the next in a short perceptual (OKLab) blend.
+    private static func ring(_ colors: [SIMD3<Float>]) -> [OKLab] {
+        let labs = colors.map { OKLab(displayP3: $0) }
+        let n = labs.count
+        return (0..<lutSize).map { i in
+            let f = Float(i) / Float(lutSize) * Float(n)
+            let i0 = Int(f) % n, i1 = (Int(f) + 1) % n
+            let x = min(max((f - Float(Int(f)) - 0.25) / 0.5, 0), 1)
+            return labs[i0].mix(labs[i1], x * x * (3 - 2 * x))
+        }
+    }
+
+    /// Advances the animation to display time `now` (idempotent for repeated calls with the same
+    /// time) and returns the frame.
     func frame(at now: Double) -> LightFrame {
         if lastTime != 0 && now <= lastTime { return frame }
-        // After a pause (light off, display asleep, frozen mode) continue smoothly from one normal
+        // After a pause (light off, display asleep, resting) continue smoothly from one normal
         // frame instead of jumping a big step.
         let dt = lastTime == 0 || now - lastTime > 0.25 ? 1.0 / 60 : now - lastTime
         lastTime = now
 
-        let s = Settings.shared
+        let s = Settings.shared.render
         let mode = s.mode
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-
-        // Crossfade the palette. Palettes with different lengths are resampled around the rim.
-        if colors.count != targetColors.count {
-            colors = (0..<targetColors.count).map { i in sample(colors, at: Float(i) / Float(targetColors.count)) }
+        if now - dimFlashingChecked > 1 {
+            dimFlashingChecked = now
+            dimFlashing = MADimFlashingLightsEnabled()
         }
+        let gentle = s.reduceFlashing || dimFlashing || reduceMotion
+
+        // Song-to-song crossfade of the whole rim, stop by stop in OKLab: palettes of different
+        // lengths blend without a jump, and a red fading to a blue passes through violet, not grey.
         let colorRate = Float(1 - exp(-dt / 0.3))
         var colorsMoving = false
-        for i in colors.indices {
-            let delta = targetColors[i] - colors[i]
-            if abs(delta.x) + abs(delta.y) + abs(delta.z) > 0.002 { colorsMoving = true }
-            colors[i] += delta * colorRate
+        for i in 0..<Self.lutSize {
+            let a = lutNow[i], b = lutTarget[i]
+            if abs(a.L - b.L) + abs(a.a - b.a) + abs(a.b - b.b) < 0.002 {
+                if a != b { lutNow[i] = b; colorsMoving = true }
+                continue
+            }
+            colorsMoving = true
+            lutNow[i] = a.mix(b, colorRate)
+        }
+        if colorsMoving {
+            for i in 0..<Self.lutSize { let c = lutNow[i].displayP3; lutRGB[i] = SIMD4(c.x, c.y, c.z, 1) }
+            lutVersion &+= 1
         }
 
         let fadeTarget: Float = s.enabled ? 1 : 0
@@ -164,7 +232,9 @@ final class LightEngine {
         if !beat.level.isFinite { beat.level = 0 }
         if !beat.breath.isFinite { beat.breath = 0 }
         if !beat.power.isFinite { beat.power = 0 }
-        let sens = Float(s.sensitivity)
+        let punch = Float(s.sensitivity)
+        // Beat Punch 0 really is no beat flashes; from 0.3 up it scales how hard and long they hit.
+        let punchGain = min(punch / 0.3, 1)
         // Extreme reacts to everything as hard and as fast as it can.
         let extreme = s.quality == .extreme
         var pulse: Float = 0
@@ -174,49 +244,76 @@ final class LightEngine {
         if !hearingMusic { tempo = 0 }
 
         if hearingMusic {
-            // The light reaches your eyes about a frame after it's drawn, so look slightly ahead.
-            let t = now + 1 / Double(max(wantedFrameRate, 30)) + 0.008
-            var hit: (time: Double, strength: Float)? = beat.latestBeat(before: t)
-            // Tempo grid: put the pulse exactly on the beat, and fill a missed kick, but only in
-            // songs that really have a kick on (nearly) every beat, so half-time grooves and
-            // breakdowns don't get invented pulses.
-            if beat.tempoConfidence > 0.45, beat.period > 0.25, beat.gridTime > 0 {
-                let index = ((t - beat.gridTime) / beat.period).rounded(.down)
+            lastMusic = now
+            let t = now
+            // A predicted beat fires on the frame closest to it, so it's never more than half a frame
+            // off either way (instead of up to a whole frame late).
+            let ahead = 0.5 * min(dt, 1.0 / 30)
+            let baseDecay: Float = extreme ? 0.085 + 0.045 * punch : 0.11 + 0.055 * punch
+            let activePeriod = beat.tempoConfidence > 0.45 && beat.period > 0.25 ? beat.period : tempo
+            let decay = activePeriod > 0 ? min(baseDecay, Float(min(0.24, max(0.08, activePeriod * 0.32)))) : baseDecay
+
+            // Tempo grid. In songs that really have a kick on (nearly) every beat, the grid owns the
+            // pulse: it fires exactly on the beat instead of waiting for the detector, which always
+            // hears a kick a little after it starts. Two missed grid beats in a row (a breakdown)
+            // stop the predictions until kicks return.
+            let gridOK = beat.tempoConfidence > 0.45 && beat.period > 0.25 && beat.gridTime > 0
+            if gridOK {
+                let index = ((t + ahead - beat.gridTime) / beat.period).rounded(.down)
                 let g = beat.gridTime + index * beat.period
                 if index != lastGridIndex {
-                    // Score the grid beat we just left: did a real kick land on it?
-                    let previous = g - beat.period
-                    if lastGridIndex.isFinite { recordGridHit(beat.beat(near: previous, within: 0.08) != nil) }
+                    if lastGridIndex.isFinite { recordGridHit(beat.beat(near: g - beat.period, within: 0.07) != nil) }
                     lastGridIndex = index
-                }
-                // Snap to a detected kick near the grid point only once it has actually happened.
-                if let d = beat.beat(near: g, within: 0.08), d.time <= t {
-                    hit = d
-                } else if gridHitRate >= 0.75, let last = beat.latestBeat(before: t), t - last.time < 2.2 * beat.period {
-                    if hit == nil || g > hit!.time { hit = (g, last.strength * 0.6) }
+                    let predicting = beat.tempoConfidence > 0.6 && gridHitRate >= 0.75 && gridMissRun < 2
+                    if predicting, abs(g - attackTime) > 0.07 {
+                        attackTime = g
+                        attackStrength = kickStrength
+                        kick = min(kick + 0.38 * attackStrength * (0.6 + punch) * punchGain, 1.2)
+                        colorStepTarget += Double(0.045 + 0.06 * attackStrength) * Double(0.6 + punch) * Double(punchGain)
+                    }
                 }
             } else {
                 gridHits = 0
                 gridHitCount = 0
+                gridMissRun = 0
                 lastGridIndex = .nan
             }
-            if let b = hit {
-                let since = max(Float(t - b.time), 0)
-                // Instant attack, ~150 ms decay. Even soft kicks land visibly.
-                // Extreme: tighter, harder hits so fast patterns stay distinct.
-                let decay: Float = extreme ? 0.09 + 0.05 * sens : 0.12 + 0.06 * sens
-                let peak = min((extreme ? 0.55 : 0.45) + 0.75 * b.strength * (0.7 + 0.6 * sens), 1)
-                pulse = peak * exp(-since / decay)
-                if abs(b.time - lastSeenBeat) > 0.08 {
-                    lastSeenBeat = b.time
-                    kick = min(kick + 0.45 * b.strength * (0.6 + sens), 1.2)
+            // Repeating kick patterns (hip-hop, rock, breakbeats): a kick that also landed one and two
+            // bars (or half-bars) ago will land again one bar (half-bar) later. Predict it, so these
+            // grooves flash on time too, not only four-on-the-floor. Two misses switch it off until
+            // the pattern is back.
+            if beat.tempoConfidence > 0.45, beat.period > 0.25, patternMisses < 2 {
+                predictPattern(beat, upTo: t + ahead)
+            }
+            if let p = pendingPattern, t - p > 0.12 {
+                // Was the last predicted kick real?
+                if beat.beat(near: p, within: 0.07) == nil { patternMisses += 1 } else { patternMisses = 0 }
+                pendingPattern = nil
+            }
+            // Detected kicks. Within 70 ms of the current attack it's the same beat: confirm it,
+            // don't flash it twice.
+            if let d = beat.latestBeat(before: t + ahead), d.time > lastKickSeen {
+                lastKickSeen = d.time
+                kickStrength += 0.25 * (d.strength - kickStrength)
+                if patternMisses >= 2, patternRepeats(d.time, beat) { patternMisses = 0 }
+                if abs(d.time - attackTime) > 0.07, d.time > attackTime {
+                    attackTime = d.time
+                    attackStrength = d.strength
+                    kick = min(kick + 0.55 * d.strength * (0.6 + punch) * punchGain, 1.2)
                     // Each kick turns the album colours a notch around the screen.
-                    colorStepTarget += Double(0.04 + 0.06 * b.strength) * Double(0.6 + sens) * (extreme ? 1.4 : 1)
+                    colorStepTarget += Double(0.05 + 0.08 * d.strength) * Double(0.6 + punch) * Double(punchGain) * (extreme ? 1.4 : 1)
                 }
             }
+            if t + ahead >= attackTime, t - attackTime < 1 {
+                let since = max(Float(t - attackTime), 0)
+                // Instant attack, tempo-scaled decay so kicks punch distinctly against the resting glow.
+                let peak = min((extreme ? 0.62 : 0.54) + 0.78 * attackStrength * (0.65 + 0.55 * punch), 1) * punchGain
+                pulse = peak * exp(-since / decay)
+            }
+
             tempo = beat.tempoConfidence > 0.45 && beat.period > 0.25 ? beat.period : 0
-            if beat.accentTime <= now {
-                accent = beat.accentStrength * exp(-Float(now - beat.accentTime) / 0.09)
+            if let a = beat.accents.latest(before: t), t - a.time < 0.6 {
+                accent = a.strength * exp(-Float(t - a.time) / 0.11)
             }
             targetLevel = 0.5 * beat.breath + 0.5 * beat.level * beat.level
 
@@ -229,7 +326,7 @@ final class LightEngine {
             for i in 0..<24 {
                 var v = beat.bands[i].isFinite ? beat.bands[i] : 0
                 eqSlow[i] += (v - eqSlow[i]) * slow
-                if extreme { v = min(v + 1.2 * max(v - eqSlow[i], 0), 1) }
+                if extreme && !gentle { v = min(v + 1.2 * max(v - eqSlow[i], 0), 1) }
                 eq[i] += (v - eq[i]) * (v > eq[i] ? up : down)
             }
 
@@ -243,7 +340,7 @@ final class LightEngine {
             shortPower += (beat.power - shortPower) * Float(1 - exp(-dt / 0.4))
             longPower += (beat.power - longPower) * Float(1 - exp(-dt / 6))
             let rise = 10 * log10(max(shortPower, 1e-9) / max(longPower, 1e-9))
-            if now - musicSince > 4, rise > 4, now - lastDrop > 8 {
+            if now - musicSince > 4, rise > 4, now - lastDrop > 8, !gentle {
                 drop = 1
                 lastDrop = now
             }
@@ -252,6 +349,15 @@ final class LightEngine {
             let rate = mode == .idle ? 0.09 : 0.18
             targetLevel = Float(0.5 + 0.5 * sin(now * 2 * .pi * rate)) * 0.5
         }
+
+        // Music Sync with nothing playing: after a while the light settles into a still glow and
+        // stops drawing entirely (the first sound wakes it, see OverlayController).
+        let resting = mode == .musicSync && !hearingMusic && now - lastMusic > 8
+        rest += ((resting ? 1 : 0) - rest) * Float(1 - exp(-dt / (resting ? 0.8 : 0.15)))
+        if resting, rest > 0.995 { rest = 1 }
+        if !resting, rest < 0.005 { rest = 0 }
+        targetLevel += (0.22 - targetLevel) * rest
+        let motion = Double(1 - rest)
 
         if !hearingMusic {
             let fall = Float(1 - exp(-dt / 0.3))
@@ -263,32 +369,43 @@ final class LightEngine {
         // empty spectrum for a second.
         let sounding = hearingMusic && now - beat.lastSoundTime < 0.15
         eqAmount += ((s.equalizer && sounding ? 1 : 0) - eqAmount) * Float(1 - exp(-dt / (sounding ? 0.5 : 0.12)))
+        if eqAmount < 0.001 { eqAmount = 0 }
         colorStep += (colorStepTarget - colorStep) * (1 - exp(-dt / 0.12))
         if colorStepTarget > 1000 { colorStepTarget -= 1000; colorStep -= 1000 }
 
         let levelTau = targetLevel > level ? 0.03 : 0.18
         level += (targetLevel - level) * Float(1 - exp(-dt / levelTau))
         kick *= Float(exp(-dt / 0.35))
+        if kick < 0.001 { kick = 0 }
 
-        let speed = reduceMotion ? 0 : mode.flowSpeed + Double(kick) * 0.15
+        let speed = reduceMotion ? 0 : (mode.flowSpeed + Double(kick) * 0.15) * motion
         phase = (phase + dt * speed).truncatingRemainder(dividingBy: 1)
         // The travelling lights get a burst of speed on every kick.
         // With a known tempo the lights travel a fixed stretch of the rim per beat, so their motion
         // locks to the groove; kicks still give them a shove.
         let baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.travelSpeed
-        let travelSpeed = reduceMotion ? 0 : baseTravel + Double(kick) * 0.5 + Double(drop) * 0.5
+        let travelSpeed = reduceMotion ? 0 : (baseTravel + Double(kick) * 0.5 + Double(drop) * 0.5) * motion
         travel = (travel + dt * travelSpeed).truncatingRemainder(dividingBy: 1)
         streaks += ((s.movingLights ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
-        // Busy hi-hats speed up the fluorescent flow; quiet passages calm it.
-        let highs = (eq[16..<24].reduce(0, +)) / 8
         // In Extreme with a confident tempo the flow is locked to it: the shader's main ripple runs at
         // 0.9 cycles per clock second, so this rate passes one ripple every two beats. Otherwise busy
         // hi-hats speed the flow up and quiet passages calm it.
+        let highs = (eq[16..<24].reduce(0, +)) / 8
         let flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : Double(1 + 1.8 * highs * eqAmount)
-        if mode != .still && !reduceMotion { clock += dt * flowRate }
+        if mode != .still && !reduceMotion { clock += dt * flowRate * motion }
+
+        // Reduce Flashing: beats swell in over ~70 ms instead of striking.
+        if gentle {
+            let a = Float(1 - exp(-dt / 0.07))
+            smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1)
+            pulse = smoothedPulse
+        } else {
+            smoothedPulse = pulse
+        }
 
         frame = LightFrame(
-            colors: colors,
+            lut: lutRGB,
+            lutVersion: lutVersion,
             intensity: Float(s.intensity) * master,
             thickness: Float(s.thickness),
             phase: Float((phase + colorStep).truncatingRemainder(dividingBy: 1)),
@@ -299,34 +416,123 @@ final class LightEngine {
             accent: accent,
             streaks: streaks,
             drop: drop,
-            eqAmount: eqAmount * (extreme ? 1 : 0.5 + 0.5 * sens),
+            eqAmount: eqAmount * (extreme ? 1 : 0.5 + 0.5 * punch),
             eq: eq
         )
+        // Photosensitivity: never more than three flashes a second (WCAG 2.3.1), and much gentler
+        // changes when asked for.
+        flash.limit(&frame, at: now, luminance: paletteLuminance, red: paletteIsRed, gentle: gentle)
 
-        // Frame pacing: the quality's full rate only while music drives the light; slow breathing
-        // needs far less.
+        // Frame pacing: the quality's full rate only while something moves. Breathing without
+        // music needs far less, and a resting light none at all.
         let fading = master != fadeTarget
         let maxRate = s.quality.musicFrameRate
-        // Keep drawing until fading values settle, or the light would freeze half-way.
-        let settling = eqAmount > 0.003 || level > 0.003 || kick > 0.003 || drop > 0.01
+        // Keep drawing until fading values settle, or the light would freeze half-way. The idle
+        // breathing is not "settling": it never stops, and it's slow.
+        let breathing = !hearingMusic && mode != .still && !reduceMotion && rest < 1
+        let settling = eqAmount > 0.003 || kick > 0.003 || drop > 0.01 || pulse > 0.003 || accent > 0.003
+            || (!breathing && abs(level - targetLevel) > 0.003)
             || abs(streaks - (s.movingLights ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
-        if hearingMusic || fading || colorsMoving || settling {
+            || (rest > 0 && rest < 1)
+        if hearingMusic || fading || colorsMoving || settling || now < awakeUntil {
             wantedFrameRate = maxRate
-        } else if master == 0 || mode == .still || reduceMotion {
+        } else if master == 0 || mode == .still || reduceMotion || rest == 1 {
             wantedFrameRate = 0
         } else {
             wantedFrameRate = min(maxRate, mode == .flow ? 30 : 20)
         }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { wantedFrameRate = min(wantedFrameRate, 30) }
+        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
+            wantedFrameRate = min(wantedFrameRate, 60)
+        }
         return frame
     }
+}
 
-    private func sample(_ palette: [SIMD3<Float>], at t: Float) -> SIMD3<Float> {
-        guard !palette.isEmpty else { return SIMD3(1, 1, 1) }
-        let f = t * Float(palette.count)
-        let i0 = Int(f) % palette.count
-        let i1 = (i0 + 1) % palette.count
-        let w = f - Float(Int(f))
-        return palette[i0] + (palette[i1] - palette[i0]) * w
+/// Keeps the light within the WCAG 2.3.1 general and red flash thresholds: at most three flashes in
+/// any second, where a flash is a pair of opposing changes of 10% or more in relative luminance (for
+/// saturated red, judged as if the light were white, so even a dark red can't strobe).
+///
+/// It works on a luminance estimate of the rim 0.3 widths in from the edge (the stretch that covers
+/// the most area), computed from the frame's values with the shader's own brightness curve over
+/// black, and tracks changes exactly as the WCAG test counts them. A new rise is allowed only if it
+/// and the fall that must follow it still fit in the trailing second; otherwise the frame's moving
+/// parts (beat pulse, accents, drop, equalizer, loudness) are scaled down just enough to stay under
+/// the threshold. In gentle mode nothing may rise more than 7% above the last second's low.
+struct FlashGovernor {
+    private var transitions: [Double] = []
+    private var direction = 0          // 1 after a rise, -1 after a fall, 0 at the start
+    private var high: Float = 0
+    private var low: Float = 0
+    private var started = false
+    private var suppressing = false
+    private var recent: [(time: Double, value: Float)] = []
+
+    /// Estimated relative luminance of the rim for `f` with the dynamic parts scaled by `k`.
+    static func luminance(_ f: LightFrame, k: Float = 1, paletteLuminance: Float = 1) -> Float {
+        let d: Float = 0.3                      // distance from the edge, in widths
+        let beatSwell = 1 + 0.32 * f.pulse * k + 0.07 * f.level * k + 0.14 * f.drop * k
+        let near = exp(-d / (0.16 * beatSwell))
+        let haze = exp(-d / (0.42 * beatSwell))
+        let bloom = exp(-d / (0.7 * beatSwell)) * 0.14
+        let eqMax = f.eq.max() ?? 0
+        let eqGain = 1 + (0.3 + 1.4 * eqMax - 1) * f.eqAmount * k
+        let lw = f.streaks                      // worst case: a travelling light passes here
+        let beatWave = 1 + 0.28 * f.pulse * k
+        let extra = 0.55 * lw + 1.45 * f.pulse * k + 0.35 * f.level * k + 0.85 * f.accent * lw * k + 1.1 * f.drop * k
+        let drive = 0.28 + 1.85 * tanh(extra * 0.58)
+        let g = (near * 0.78 * beatWave * eqGain + haze * 0.30 + bloom) * f.intensity * drive
+        let v = 0.95 * (1 - exp(-g * 1.62))
+        return OKLab.linear(v) * paletteLuminance
+    }
+
+    private static func scale(_ f: inout LightFrame, under cap: Float, weight: Float) {
+        guard luminance(f, paletteLuminance: weight) > cap else { return }
+        var lo: Float = 0, hi: Float = 1
+        for _ in 0..<12 {
+            let mid = (lo + hi) / 2
+            if luminance(f, k: mid, paletteLuminance: weight) > cap { hi = mid } else { lo = mid }
+        }
+        f.pulse *= lo; f.accent *= lo; f.drop *= lo; f.level *= lo; f.eqAmount *= lo
+    }
+
+    mutating func limit(_ f: inout LightFrame, at now: Double, luminance lum: Float, red: Bool, gentle: Bool) {
+        let weight = red ? 1 : lum
+        let step: Float = 0.1
+        transitions.removeAll { now - $0 >= 1.0 }
+
+        if gentle {
+            recent.removeAll { now - $0.time >= 1.0 }
+            if let floor = recent.map(\.value).min() { Self.scale(&f, under: floor + 0.07, weight: weight) }
+        }
+        var b = Self.luminance(f, paletteLuminance: weight)
+        if gentle { recent.append((now, b)) }
+        if !started { started = true; high = b; low = b }
+
+        switch direction {
+        case 1:
+            high = max(high, b)
+            if high - b >= step, b < 0.8 { transitions.append(now); direction = -1; low = b }
+        case -1:
+            low = min(low, b)
+            if suppressing, b - low < step * 0.95 { suppressing = false }
+            if b - low >= step, low < 0.8 {
+                if suppressing || transitions.count + 2 > 7 {
+                    // A fourth flash this second: hold this rise under the threshold, and keep holding
+                    // it until it has passed (letting it through half-way would flash twice).
+                    suppressing = true
+                    Self.scale(&f, under: low + step * 0.95, weight: weight)
+                    b = Self.luminance(f, paletteLuminance: weight)
+                } else {
+                    transitions.append(now); direction = 1; high = b
+                }
+            }
+        default:
+            high = max(high, b); low = min(low, b)
+            if high - low >= step, low < 0.8 {
+                transitions.append(now)
+                if b >= high { direction = 1; high = b } else { direction = -1; low = b }
+            }
+        }
     }
 }

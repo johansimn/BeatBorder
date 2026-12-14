@@ -7,3 +7,5 @@ tools/gh-download/
 # Older copy of the project, not part of this app
 /Rimshot/
 .DS_Store
+# Screenshot used while tuning palettes
+palette-comparison.png

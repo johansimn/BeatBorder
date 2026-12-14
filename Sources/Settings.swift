@@ -7,9 +7,18 @@ enum AnimationMode: String, CaseIterable {
     var title: String {
         switch self {
         case .musicSync: return "Music Sync"
-        case .flow: return "Default"
-        case .idle: return "Idle"
-        case .still: return "No Animation"
+        case .flow: return "Flow"
+        case .idle: return "Calm"
+        case .still: return "Still"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .musicSync: return "Pulses with the beat of what's playing"
+        case .flow: return "Colors drift around the screen"
+        case .idle: return "Slow, gentle breathing"
+        case .still: return "A steady glow"
         }
     }
 
@@ -30,6 +39,25 @@ enum AnimationMode: String, CaseIterable {
         case .flow: return 0.06
         case .idle: return 0.012
         case .still: return 0
+        }
+    }
+}
+
+/// How album and effect colors are rendered around the screen.
+enum ColorStyle: String, CaseIterable {
+    case trueMatch, vibrant
+
+    var title: String {
+        switch self {
+        case .trueMatch: return "True Match"
+        case .vibrant: return "Vibrant"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .trueMatch: return "Faithful wide-gamut album colors without white haze"
+        case .vibrant: return "Vivid, high-chroma color boost across the border"
         }
     }
 }
@@ -58,7 +86,7 @@ enum ColorSource: String, CaseIterable {
         case .ocean: return [c(0x00C6FF), c(0x0072FF), c(0x00F5D4), c(0x3A86FF)]
         case .neon: return [c(0xFF00E5), c(0x00F0FF), c(0x7B2FFF), c(0xFF2E63)]
         case .aurora: return [c(0x00FFA3), c(0x03E1FF), c(0xDC1FFF), c(0x00FF6A)]
-        case .mono: return [c(0xE8EEFF), c(0xA9B8FF), c(0xFFFFFF), c(0xC9D4FF)]
+        case .mono: return [c(0x9BB4FF), c(0x6E8EFF), c(0xC2D1FF), c(0x88A5FF)]
         }
     }
 }
@@ -69,9 +97,9 @@ enum Quality: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .low: return "Low (Battery Saver)"
-        case .normal: return "Normal"
-        case .extreme: return "Extreme (uses more battery)"
+        case .low: return "Battery Saver"
+        case .normal: return "Balanced"
+        case .extreme: return "Maximum"
         }
     }
 
@@ -88,7 +116,13 @@ enum Quality: String, CaseIterable {
     func renderScale(backing: CGFloat) -> CGFloat { self == .low ? 1 : backing }
 
     /// Audio analysis hop in samples (detection latency is about one hop).
-    var analysisHop: Int { self == .extreme ? 256 : 512 }
+    var analysisHop: Int {
+        switch self {
+        case .low: return 512
+        case .normal: return 256
+        case .extreme: return 128
+        }
+    }
 
     /// 0, 1, 2 for the shader.
     var level: Float {
@@ -100,10 +134,37 @@ enum Quality: String, CaseIterable {
     }
 }
 
+/// Which app's music drives the light.
+enum MusicSource: String, CaseIterable {
+    case automatic, spotify, appleMusic
+
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .spotify: return "Spotify"
+        case .appleMusic: return "Apple Music"
+        }
+    }
+}
+
 enum DisplayScope: String, CaseIterable {
     case all, main
 
     var title: String { self == .all ? "All Displays" : "Main Display Only" }
+}
+
+/// The values the renderer reads every frame, cached so a frame never touches UserDefaults.
+struct RenderSettings {
+    var enabled = true
+    var mode = AnimationMode.musicSync
+    var colorStyle = ColorStyle.vibrant
+    var intensity = 0.85
+    var thickness = 60.0
+    var sensitivity = 0.6
+    var quality = Quality.normal
+    var equalizer = true
+    var movingLights = true
+    var reduceFlashing = false
 }
 
 /// UserDefaults-backed settings. Every change posts `Settings.didChange`.
@@ -113,11 +174,16 @@ final class Settings {
 
     private let d = UserDefaults.standard
 
+    /// Snapshot of the per-frame values, refreshed on every change.
+    private(set) var render = RenderSettings()
+
     private init() {
         d.register(defaults: [
             "enabled": true,
             "mode": AnimationMode.musicSync.rawValue,
             "colorSource": ColorSource.album.rawValue,
+            "colorStyle": ColorStyle.vibrant.rawValue,
+            "whiteCoverAccents": false,
             "intensity": 0.85,
             "thickness": 60.0,
             "sensitivity": 0.6,
@@ -132,10 +198,20 @@ final class Settings {
             "equalizer": true,
             "showInDock": true,
             "quality": Quality.normal.rawValue,
+            "reduceFlashing": false,
+            "musicSource": MusicSource.automatic.rawValue,
         ])
+        refreshRender()
+    }
+
+    private func refreshRender() {
+        render = RenderSettings(enabled: enabled, mode: mode, colorStyle: colorStyle, intensity: intensity,
+                                thickness: thickness, sensitivity: sensitivity, quality: quality,
+                                equalizer: equalizer, movingLights: movingLights, reduceFlashing: reduceFlashing)
     }
 
     private func changed() {
+        refreshRender()
         NotificationCenter.default.post(name: Settings.didChange, object: self)
     }
 
@@ -154,6 +230,16 @@ final class Settings {
         set { d.set(newValue.rawValue, forKey: "colorSource"); changed() }
     }
 
+    var colorStyle: ColorStyle {
+        get { ColorStyle(rawValue: d.string(forKey: "colorStyle") ?? "") ?? .vibrant }
+        set { d.set(newValue.rawValue, forKey: "colorStyle"); changed() }
+    }
+
+    var whiteCoverAccents: Bool {
+        get { d.bool(forKey: "whiteCoverAccents") }
+        set { d.set(newValue, forKey: "whiteCoverAccents"); changed() }
+    }
+
     /// Overall brightness of the glow, 0.2 ... 1.5.
     var intensity: Double {
         get { d.double(forKey: "intensity") }
@@ -166,7 +252,8 @@ final class Settings {
         set { d.set(newValue, forKey: "thickness"); changed() }
     }
 
-    /// How eagerly beats are detected and how hard they hit, 0 ... 1.
+    /// How hard beats hit the light ("Beat Punch"), 0 ... 1. 0 means no beat flashes at all.
+    /// It never changes which sounds count as beats.
     var sensitivity: Double {
         get { d.double(forKey: "sensitivity") }
         set { d.set(newValue, forKey: "sensitivity"); changed() }
@@ -223,14 +310,39 @@ final class Settings {
         set { d.set(newValue, forKey: "hideFromCapture"); changed() }
     }
 
+    /// Gentler light changes: no strobing, softer beats (also on with the system's Reduce Motion or
+    /// Dim Flashing Lights).
+    var reduceFlashing: Bool {
+        get { d.bool(forKey: "reduceFlashing") }
+        set { d.set(newValue, forKey: "reduceFlashing"); changed() }
+    }
+
+    var musicSource: MusicSource {
+        get { MusicSource(rawValue: d.string(forKey: "musicSource") ?? "") ?? .automatic }
+        set { d.set(newValue.rawValue, forKey: "musicSource"); changed() }
+    }
+
+    /// Preferences from an earlier version exist (so permissions were granted back then).
+    var hasEarlierPreferences: Bool {
+        let domain = d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "local.rimshot.app") ?? [:]
+        return !Set(domain.keys).isDisjoint(with: ["mode", "colorSource", "intensity", "thickness", "sensitivity",
+                                                   "quality", "enabled", "showInDock", "miniPlayer", "syncOffset"])
+    }
+
+    /// The welcome window has been completed (or skipped for someone upgrading).
+    var onboardingDone: Bool {
+        get { d.bool(forKey: "onboardingDone") }
+        set { d.set(newValue, forKey: "onboardingDone"); changed() }
+    }
+
     var customA: NSColor {
-        get { NSColor(hexString: d.string(forKey: "customA") ?? "") ?? .systemPink }
-        set { d.set(newValue.hexString, forKey: "customA"); changed() }
+        get { NSColor(encodedString: d.string(forKey: "customA") ?? "") ?? .systemPink }
+        set { d.set(newValue.encodedString, forKey: "customA"); changed() }
     }
 
     var customB: NSColor {
-        get { NSColor(hexString: d.string(forKey: "customB") ?? "") ?? .systemBlue }
-        set { d.set(newValue.hexString, forKey: "customB"); changed() }
+        get { NSColor(encodedString: d.string(forKey: "customB") ?? "") ?? .systemBlue }
+        set { d.set(newValue.encodedString, forKey: "customB"); changed() }
     }
 }
 
@@ -248,6 +360,16 @@ extension NSColor {
         self.init(hex: v)
     }
 
+    convenience init?(encodedString: String) {
+        if encodedString.hasPrefix("p3:") {
+            let parts = encodedString.dropFirst(3).split(separator: ",").compactMap { Double($0) }
+            guard parts.count == 3 else { return nil }
+            self.init(displayP3Red: CGFloat(parts[0]), green: CGFloat(parts[1]), blue: CGFloat(parts[2]), alpha: 1)
+            return
+        }
+        self.init(hexString: encodedString)
+    }
+
     var hexString: String {
         let c = usingColorSpace(.sRGB) ?? self
         let r = Int((c.redComponent * 255).rounded())
@@ -256,9 +378,29 @@ extension NSColor {
         return String(format: "#%02X%02X%02X", max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
     }
 
-    /// sRGB components as a SIMD vector for the shader.
+    /// Preserves Display P3 wide-gamut coordinates when outside sRGB, falling back to `#RRGGBB`.
+    var encodedString: String {
+        if let ext = usingColorSpace(.extendedSRGB),
+           ext.redComponent < -0.001 || ext.redComponent > 1.001
+           || ext.greenComponent < -0.001 || ext.greenComponent > 1.001
+           || ext.blueComponent < -0.001 || ext.blueComponent > 1.001,
+           let p3 = usingColorSpace(.displayP3) {
+            return String(format: "p3:%.5f,%.5f,%.5f", p3.redComponent, p3.greenComponent, p3.blueComponent)
+        }
+        return hexString
+    }
+
+    /// sRGB components as a SIMD vector.
     var rgb: SIMD3<Float> {
-        let c = usingColorSpace(.sRGB) ?? self
+        let c = usingColorSpace(.sRGB) ?? usingColorSpace(.extendedSRGB) ?? self
         return SIMD3(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent))
+    }
+
+    /// Display P3 components as a SIMD vector without sRGB gamut clipping.
+    var p3: SIMD3<Float> {
+        if let c = usingColorSpace(.displayP3) {
+            return SIMD3(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent))
+        }
+        return rgb
     }
 }

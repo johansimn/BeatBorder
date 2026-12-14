@@ -1,6 +1,8 @@
+import Accelerate
 import AppKit
 import Metal
 import QuartzCore
+import os
 
 /// Shared Metal objects. The pipelines are compiled once from `glowShaderSource`.
 @MainActor
@@ -11,6 +13,13 @@ final class GlowRenderer {
     let queue: MTLCommandQueue
     private var pipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
     private let library: MTLLibrary
+
+    // The palette ring as a 256×1 texture. Three of them, written in turn, so a frame the GPU is
+    // still drawing never sees its colours change underneath it.
+    private var luts: [MTLTexture] = []
+    private var lutSlot = 0
+    private var lutVersion = -1
+    private var lutHalf = [UInt16](repeating: 0, count: LightEngine.lutSize * 4)
 
     private init() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -23,6 +32,13 @@ final class GlowRenderer {
         } catch {
             fatalError("Glow shader failed to compile: \(error)")
         }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: LightEngine.lutSize,
+                                                            height: 1, mipmapped: false)
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        luts = (0..<3).compactMap { _ in device.makeTexture(descriptor: desc) }
+        precondition(MemoryLayout<GlowUniforms>.size == 208 && MemoryLayout<GlowUniforms>.offset(of: \.bands) == 96,
+                     "GlowUniforms no longer matches the shader's Uniforms")
     }
 
     func pipeline(for format: MTLPixelFormat) -> MTLRenderPipelineState? {
@@ -35,14 +51,89 @@ final class GlowRenderer {
         pipelines[format] = p
         return p
     }
+
+    /// The palette texture for this frame, uploaded only when the colours changed.
+    func lut(for f: LightFrame) -> MTLTexture? {
+        guard luts.count == 3, f.lut.count == LightEngine.lutSize else { return luts.first }
+        if f.lutVersion != lutVersion {
+            lutVersion = f.lutVersion
+            lutSlot = (lutSlot + 1) % 3
+            f.lut.withUnsafeBytes { src in
+                lutHalf.withUnsafeMutableBytes { dst in
+                    var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress!), height: 1,
+                                          width: vImagePixelCount(LightEngine.lutSize * 4), rowBytes: src.count)
+                    var d = vImage_Buffer(data: dst.baseAddress!, height: 1,
+                                          width: vImagePixelCount(LightEngine.lutSize * 4), rowBytes: dst.count)
+                    vImageConvert_PlanarFtoPlanar16F(&s, &d, 0)
+                }
+            }
+            lutHalf.withUnsafeBytes {
+                luts[lutSlot].replace(region: MTLRegionMake2D(0, 0, LightEngine.lutSize, 1), mipmapLevel: 0,
+                                      withBytes: $0.baseAddress!, bytesPerRow: LightEngine.lutSize * 8)
+            }
+        }
+        return luts[lutSlot]
+    }
 }
 
-/// Transparent, click-through view that draws the rim light with Metal. Only four strips along the
-/// screen edges are rendered (each its own CAMetalLayer), so the GPU and the window server only
-/// touch the pixels that can actually light up; the middle of the screen costs nothing.
+/// Mirrors the shader's `Uniforms` field for field (208 bytes; checked in `GlowRenderer.init`).
+struct GlowUniforms {
+    var size = SIMD2<Float>()
+    var origin = SIMD2<Float>()
+    var stripSize = SIMD2<Float>()
+    var thickness: Float = 0
+    var corner: Float = 0
+    var intensity: Float = 0
+    var phase: Float = 0
+    var clock: Float = 0
+    var pulse: Float = 0
+    var level: Float = 0
+    var travel: Float = 0
+    var edr: Float = 1
+    var linearOut: Float = 0
+    var frameIndex: Float = 0
+    var streaks: Float = 0
+    var accent: Float = 0
+    var quality: Float = 0
+    var notch = SIMD4<Float>()
+    var bands = InlineArray<24, Float>(repeating: 0)
+    var drop: Float = 0
+    var eqAmount: Float = 0
+    var proportionalAlbumColor: Float = 0
+    var pad1: Float = 0
+}
+
+/// How long after the display link's target time a frame actually reaches the screen, measured
+/// from Metal's presented handlers (they run on a Metal thread).
+private final class PresentDelay: @unchecked Sendable {
+    private struct Samples {
+        var recent: [Double] = []
+        var estimate: Double?
+    }
+    private let state = OSAllocatedUnfairLock(initialState: Samples())
+
+    var value: Double? { state.withLock { $0.estimate } }
+
+    func reset() { state.withLock { $0 = Samples() } }
+
+    func add(_ sample: Double) {
+        guard sample.isFinite, sample > -0.005, sample < 0.1 else { return }
+        state.withLock {
+            $0.recent.append(max(sample, 0))
+            if $0.recent.count > 9 { $0.recent.removeFirst() }
+            let median = $0.recent.sorted()[$0.recent.count / 2]
+            $0.estimate = $0.estimate.map { $0 + 0.22 * (median - $0) } ?? median
+        }
+    }
+}
+
+/// Transparent, click-through view that draws the rim light with Metal. Only strips along the
+/// screen edges (and around the notch) are rendered, each its own CAMetalLayer, so the GPU and the
+/// window server only touch the pixels that can actually light up; the middle of the screen costs
+/// nothing.
 @MainActor
 final class GlowView: NSView {
-    private enum Edge: CaseIterable { case top, bottom, left, right }
+    private enum Edge: CaseIterable { case top, bottom, left, right, notch }
 
     private struct Strip {
         let edge: Edge
@@ -58,6 +149,10 @@ final class GlowView: NSView {
     private var visibleOnScreen = true
     private var laidOutThickness: Double = -1
     private var renderScale: CGFloat = 2
+    private var frameIndex: UInt32 = 0
+    private let presentDelay = PresentDelay()
+    // Keep a stalled GPU from queuing up older glow envelopes ahead of the current beat.
+    private let framesInFlight = OSAllocatedUnfairLock(initialState: 0)
     private let screenIsBuiltIn: Bool
 
     init(frame: NSRect, builtIn: Bool) {
@@ -72,6 +167,7 @@ final class GlowView: NSView {
             l.device = GlowRenderer.shared.device
             l.isOpaque = false
             l.framebufferOnly = true
+            l.presentsWithTransaction = false
             l.maximumDrawableCount = 3
             l.anchorPoint = .zero
             configure(l, hdr: hdr)
@@ -82,28 +178,27 @@ final class GlowView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// HDR when asked for, and always in Extreme on displays that can go brighter than white (XDR):
-    /// the neon tube gets the extra headroom.
+    /// HDR only when asked for, and only on a display that can go brighter than white (XDR). It
+    /// raises the whole display's power use, so it's never switched on implicitly.
     private func wantsHDR() -> Bool {
-        let s = Settings.shared
-        let screen = window?.screen ?? NSScreen.main
-        return s.hdr || (s.quality == .extreme && (screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1)
+        guard Settings.shared.hdr, let screen = window?.screen else { return false }
+        return screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
     }
 
     private func configure(_ l: CAMetalLayer, hdr: Bool) {
         if hdr {
             l.pixelFormat = .rgba16Float
             l.wantsExtendedDynamicRangeContent = true
-            l.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            l.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
         } else if quality == .extreme {
-            // 16-bit colour: perfectly smooth falloff, no dithering needed.
+            // 16-bit Display P3 colour: full Mac wide gamut and smooth falloff without dithering.
             l.pixelFormat = .rgba16Float
             l.wantsExtendedDynamicRangeContent = false
-            l.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            l.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         } else {
             l.pixelFormat = .bgra8Unorm
             l.wantsExtendedDynamicRangeContent = false
-            l.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            l.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         }
     }
 
@@ -120,12 +215,26 @@ final class GlowView: NSView {
         wake()
     }
 
+    /// The display's mode or arrangement changed: re-check HDR capability and the notch.
+    func screenChanged() {
+        presentDelay.reset()
+        if wantsHDR() != hdr {
+            hdr = wantsHDR()
+            for strip in strips { configure(strip.layer, hdr: hdr) }
+        }
+        layoutStrips()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         link?.invalidate()
         link = nil
         linkRate = -1
         guard window != nil else { return }
+        if wantsHDR() != hdr {
+            hdr = wantsHDR()
+            for strip in strips { configure(strip.layer, hdr: hdr) }
+        }
         layoutStrips()
         let l = displayLink(target: self, selector: #selector(step(_:)))
         // .common keeps the light moving while a menu is open (menus run the event-tracking mode).
@@ -144,29 +253,37 @@ final class GlowView: NSView {
         layoutStrips()
     }
 
-    /// Sizes the four strips to the deepest the light can reach (a beat-swollen border), plus the
-    /// notch on the top strip.
+    /// Sizes the strips to the deepest the light can reach (a beat-swollen border): the shader draws
+    /// nothing beyond 1.35 × th, and th ≤ 1.53 × thickness. The top strip stops at that depth; the
+    /// notch, which hangs lower, gets its own strip just around it.
     private func layoutStrips() {
         let W = bounds.width, H = bounds.height
         guard W > 0, H > 0 else { return }
         laidOutThickness = Settings.shared.thickness
         let scale = quality.renderScale(backing: window?.backingScaleFactor ?? 2)
         renderScale = scale
-        // Matches the shader: th ≤ 1.35 × thickness, nothing drawn beyond 1.35 × th.
-        let depth = min(ceil(CGFloat(laidOutThickness) * 1.35 * 1.35) + 2, min(W, H) / 2)
-        let notchDepth = window?.screen?.safeAreaInsets.top ?? 0
-        let top = min(depth + notchDepth, H / 2)
-        let sideHeight = max(H - top - depth, 0)
+        let depth = min(ceil(CGFloat(laidOutThickness) * 1.55 * 1.35) + 2, min(W, H) / 2)
+        let sideHeight = max(H - 2 * depth, 0)
+        let notch = notchRect(scale: 1)
+        let notchStrip: CGRect
+        if notch.z > 0 {
+            let x0 = max(CGFloat(notch.x) - depth, 0), x1 = min(CGFloat(notch.x + notch.z) + depth, W)
+            let bottom = min(CGFloat(notch.w) + depth, H / 2)
+            notchStrip = bottom > depth ? CGRect(x: x0, y: depth, width: x1 - x0, height: bottom - depth) : .zero
+        } else {
+            notchStrip = .zero
+        }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for i in strips.indices {
             let r: CGRect
             switch strips[i].edge {
-            case .top: r = CGRect(x: 0, y: 0, width: W, height: top)
+            case .top: r = CGRect(x: 0, y: 0, width: W, height: depth)
             case .bottom: r = CGRect(x: 0, y: H - depth, width: W, height: depth)
-            case .left: r = CGRect(x: 0, y: top, width: depth, height: sideHeight)
-            case .right: r = CGRect(x: W - depth, y: top, width: depth, height: sideHeight)
+            case .left: r = CGRect(x: 0, y: depth, width: depth, height: sideHeight)
+            case .right: r = CGRect(x: W - depth, y: depth, width: depth, height: sideHeight)
+            case .notch: r = notchStrip
             }
             strips[i].rect = r
             let l = strips[i].layer
@@ -185,7 +302,7 @@ final class GlowView: NSView {
         if visible { wake() } else { link?.isPaused = true }
     }
 
-    /// Something changed (settings, palette, display): make sure at least a few frames render.
+    /// Something changed (settings, palette, display, sound started): make sure frames render.
     func wake() {
         guard visibleOnScreen else { return }
         setRate(60)
@@ -204,19 +321,27 @@ final class GlowView: NSView {
             return
         }
         link.isPaused = !visibleOnScreen
-        guard rate != linkRate else { return }
-        linkRate = rate
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+        let panel = Float(window?.screen?.maximumFramesPerSecond ?? 60)
+        let requested = min(rate, max(panel, 1))
+        guard requested != linkRate else { return }
+        linkRate = requested
+        presentDelay.reset()
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: requested, maximum: requested, preferred: requested)
     }
 
     @objc private func step(_ link: CADisplayLink) {
         let engine = LightEngine.shared
-        let f = engine.frame(at: CACurrentMediaTime())
-        draw(f)
+        // The frame is shown at (about) the link's target time plus the compositor's delay, which is
+        // measured from Metal's presented handlers. Animating for that moment puts the flash on the beat.
+        let target = link.targetTimestamp
+        let refresh = max(link.targetTimestamp - link.timestamp, 1.0 / 240)
+        let shown = target + (presentDelay.value ?? refresh)
+        let f = engine.frame(at: shown)
+        draw(f, target: target)
         setRate(engine.wantedFrameRate)
     }
 
-    /// Notch rectangle in screen pixels (top-left origin), or zero.
+    /// Notch rectangle in screen points times `scale` (top-left origin), or zero.
     private func notchRect(scale: CGFloat) -> SIMD4<Float> {
         guard let screen = window?.screen, screen.safeAreaInsets.top > 0,
               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return .zero }
@@ -227,43 +352,46 @@ final class GlowView: NSView {
         return SIMD4(Float(x), 0, Float(w), Float(h))
     }
 
-    /// The shader's `Uniforms`: 20 floats, float4 notch at byte 80, six float4 colours at 96,
-    /// 24 spectrum bands at 192, then drop and eqAmount (304 bytes in all).
-    private func uniforms(for f: LightFrame, scale: CGFloat) -> [Float] {
-        var u = [Float](repeating: 0, count: 76)
-        u[0] = Float(bounds.width * scale)
-        u[1] = Float(bounds.height * scale)
-        u[6] = f.thickness * Float(scale)
-        u[7] = Float((screenIsBuiltIn ? 11 : 0) * scale)
-        u[8] = f.intensity
-        u[9] = f.phase
-        u[10] = f.clock
-        u[11] = f.pulse
-        u[12] = f.level
-        u[13] = f.travel
+    private func uniforms(for f: LightFrame, scale: CGFloat) -> GlowUniforms {
+        var u = GlowUniforms()
+        u.proportionalAlbumColor = LightEngine.shared.balancesAlbumColors ? 1 : 0
+        u.size = SIMD2(Float(bounds.width * scale), Float(bounds.height * scale))
+        u.thickness = f.thickness * Float(scale)
+        u.corner = Float((screenIsBuiltIn ? 11 : 0) * scale)
+        u.intensity = f.intensity
+        u.phase = f.phase
+        u.clock = f.clock
+        u.pulse = f.pulse
+        u.level = f.level
+        u.travel = f.travel
         let headroom = window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
-        u[14] = hdr ? Float(min(max(headroom, 1), 4)) : 1
-        u[15] = hdr ? 1 : 0
-        u[16] = Float(min(f.colors.count, 6))
-        u[17] = f.streaks
-        u[18] = f.accent
-        u[19] = quality.level
-        let notch = notchRect(scale: scale)
-        for i in 0..<4 { u[20 + i] = notch[i] }
-        for (i, c) in f.colors.prefix(6).enumerated() {
-            u[24 + i * 4] = c.x
-            u[25 + i * 4] = c.y
-            u[26 + i * 4] = c.z
-            u[27 + i * 4] = 1
-        }
-        for (i, v) in f.eq.prefix(24).enumerated() { u[48 + i] = v }
-        u[72] = f.drop
-        u[73] = f.eqAmount
+        u.edr = hdr ? Float(min(max(headroom, 1), 4)) : 1
+        u.linearOut = hdr ? 1 : 0
+        u.frameIndex = Float(frameIndex % 4096)
+        u.streaks = f.streaks
+        u.accent = f.accent
+        u.quality = quality.level
+        u.notch = notchRect(scale: scale)
+        for i in 0..<min(f.eq.count, 24) { u.bands[i] = f.eq[i] }
+        u.drop = f.drop
+        u.eqAmount = f.eqAmount
         return u
     }
 
-    private func draw(_ f: LightFrame) {
-        guard let cmd = GlowRenderer.shared.queue.makeCommandBuffer() else { return }
+    private func draw(_ f: LightFrame, target: Double) {
+        let admitted = framesInFlight.withLock { count -> Bool in
+            guard count < 2 else { return false }
+            count += 1
+            return true
+        }
+        guard admitted else { return }
+        let inFlight = framesInFlight
+        guard let cmd = GlowRenderer.shared.queue.makeCommandBuffer(),
+              let lut = GlowRenderer.shared.lut(for: f) else {
+            inFlight.withLock { $0 -= 1 }
+            return
+        }
+        frameIndex &+= 1
         let scale = renderScale
         var u = uniforms(for: f, scale: scale)
         var drawables: [CAMetalDrawable] = []
@@ -278,18 +406,28 @@ final class GlowView: NSView {
             pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { continue }
             if f.intensity > 0.0005 {
-                u[2] = Float(strip.rect.minX * scale)
-                u[3] = Float(strip.rect.minY * scale)
-                u[4] = Float(l.drawableSize.width)
-                u[5] = Float(l.drawableSize.height)
+                u.origin = SIMD2(Float(strip.rect.minX * scale), Float(strip.rect.minY * scale))
+                u.stripSize = SIMD2(Float(l.drawableSize.width), Float(l.drawableSize.height))
                 enc.setRenderPipelineState(pipeline)
-                u.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+                withUnsafeBytes(of: &u) { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+                enc.setFragmentTexture(lut, index: 0)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
             enc.endEncoding()
+            if drawables.isEmpty {
+                let delay = presentDelay
+                drawable.addPresentedHandler { d in
+                    if d.presentedTime > 0 { delay.add(d.presentedTime - target) }
+                }
+            }
             drawables.append(drawable)
         }
+        guard !drawables.isEmpty else {
+            inFlight.withLock { $0 -= 1 }
+            return
+        }
         for d in drawables { cmd.present(d) }
+        cmd.addCompletedHandler { _ in inFlight.withLock { $0 -= 1 } }
         cmd.commit()
     }
 }
@@ -343,8 +481,16 @@ final class OverlayController {
         nc.addObserver(forName: Settings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
-        nc.addObserver(forName: SpotifyMonitor.didChange, object: nil, queue: .main) { [weak self] _ in
+        nc.addObserver(forName: NowPlayingMonitor.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.wakeAll() }
+        }
+        // A light resting while nothing played wakes the moment sound comes back.
+        nc.addObserver(forName: BeatState.soundDidStart, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Captured now, heard up to 3 s later (AirPlay): keep drawing until it arrives.
+                LightEngine.shared.stayAwake(until: CACurrentMediaTime() + 3.5)
+                self?.wakeAll()
+            }
         }
         nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
@@ -446,7 +592,7 @@ final class OverlayController {
         for screen in screens {
             if let w = windows[screen.displayID] {
                 if w.frame != screen.frame { w.setFrame(screen.frame, display: true) }
-                w.glow.wake()
+                w.glow.screenChanged()
             } else {
                 let w = OverlayWindow(screen: screen)
                 windows[screen.displayID] = w
