@@ -26,6 +26,7 @@ swiftc -O -swift-version 5 \
   -module-cache-path build/ModuleCache \
   -framework AppKit -framework SwiftUI -framework Metal -framework QuartzCore \
   -framework CoreAudio -framework AudioToolbox -framework Accelerate -framework ServiceManagement \
+  -framework MediaAccessibility \
   Sources/*.swift \
   -o "$APP/Contents/MacOS/Rimshot"
 

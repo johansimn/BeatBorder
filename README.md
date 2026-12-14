@@ -1,56 +1,99 @@
 # Rimshot
 
-A neon glow around the edges of your Mac's screen that takes its colors from the album art of whatever
-you're playing in Spotify and moves with the music: kicks flash it, the bass swells it, the highs make
-it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around the notch).
+A neon glow around the edges of your Mac's screen. It takes its colors from the album art of whatever
+you're playing in Spotify or Apple Music, and it moves with the music: kicks flash it, the bass swells
+it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up
+around the notch).
 
 ## Download
 
 Grab **Rimshot.zip** from the [latest release](../../releases/latest).
 
-You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app**.
+You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Apple Music**.
 
 1. Unzip it and drag **Rimshot.app** into Applications.
 2. Open it. macOS will say it can't check it for malware, because it isn't from the App Store or a
    paid Apple developer account. Click Done, open **System Settings → Privacy & Security**, scroll
    down and click **Open Anyway** next to Rimshot. You only do this once.
-3. Allow the two prompts: controlling Spotify (for the song and its album colors) and recording
-   system audio (Rimshot listens to Spotify's sound to find the beat; nothing is recorded or saved).
+3. The welcome window explains the two permissions and asks for each one when you press its
+   button: reading your music app (for the song and its album colors) and System Audio Recording
+   (Rimshot listens to Spotify and Apple Music only, to find the beat; nothing is recorded or saved).
 
 ## Using it
 
 - **Click** the screen icon in the menu bar to turn the light on or off. Off really is off: nothing
-  is drawn, no audio is analysed and Spotify isn't polled.
-- **Right-click** it for settings: animation, colors (album art, presets or your own gradient), glow,
-  width, beat punch, quality, moving lights, equalizer edges, displays, mini player and more.
+  is drawn, no audio is analysed and no music app is asked anything.
+- **Right-click** it for the essentials: what's playing, animation, colors and glow.
+- **Settings** (⌘, or the menu's Settings…) has everything else: music source, width, beat punch,
+  beat delay, quality, moving lights, equalizer edges, displays, HDR, mini player, launch at login
+  and Reduce Flashing. It works with the keyboard and VoiceOver.
 - Keep it in the Dock (right-click → Options → Keep in Dock) and click the Dock icon to toggle too.
+
+**Music source.** Automatic follows whichever app is playing (the one that started last if both
+are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, Rimshot asks to read
+Apple Music only once you actually play something in it.
+
+**Animation.** Music Sync pulses with the beat. With nothing playing for a few seconds it settles
+into a still glow and stops drawing until the music comes back. Flow drifts the colors around the
+screen, Calm breathes slowly, and Still is a steady glow.
 
 **Quality**
 
-| | Low | Normal | Extreme |
+| | Battery Saver | Balanced | Maximum |
 |---|---|---|---|
-| Resolution | half | full Retina | full Retina, 16-bit color, extra brightness on XDR displays |
+| Resolution | half | full Retina | full Retina, 16-bit color |
 | Frame rate with music | 30 fps | 60 fps | 120 fps (ProMotion) |
-| Beat detection | ~11 ms | ~11 ms | ~5 ms, fastest reaction |
+| Beat detection step | 10.7 ms | 10.7 ms | 5.3 ms |
 
-On Bluetooth headphones, use **Beat Delay** if the light runs ahead of what you hear.
+Paused or with nothing playing, Music Sync draws nothing at all; Flow runs at 30 fps and Calm at 20
+fps in every quality. HDR (brighter than white on XDR displays) is a separate switch because it
+raises the whole display's power use.
+
+**Timing.** Beats are stamped at the moment each kick starts, and the delay of the device the music
+really plays through (built-in speakers, AirPods, AirPlay) is read and followed automatically. When
+the song has a steady beat the flash is fired from the tempo grid, so it lands on the beat instead
+of a little after it. Beat Delay is only for fine-tuning.
+
+**Flashing.** The light never flashes more than three times a second (the WCAG 2.3.1 limit), and
+Beat Punch at 0 means no beat flashes at all. Reduce Flashing makes every change gentle; it is also
+on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
 
 ## How it works
 
-- **Audio**: a private Core Audio process tap on Spotify only (macOS 26), analysed in memory with an
-  FFT. Kicks come from spectral flux in the 40–150 Hz band against an adaptive threshold, with a
-  check that tells kicks from bass-line notes. A tempo tracker (autocorrelation plus a comb over the
-  onsets, phase-locked to detected kicks) puts pulses exactly on the beat.
-- **Song and colors**: Apple Events to the Spotify app, album art from Spotify's CDN, and a
-  hue-histogram palette pushed to neon saturation.
-- **Light**: a Metal shader drawn only in four strips along the screen edges, with the frame rate
-  dropped whenever nothing needs to move.
+- **Audio**: a private Core Audio process tap on Spotify and Apple Music only (macOS 26), analysed in
+  memory with an FFT. Capture runs only while one of them is actually playing. Kicks come from
+  spectral flux in the 40–150 Hz band against an adaptive threshold. A kick only counts when the kick
+  band really carries energy (against the song's own kicks and the rest of the low and mid spectrum),
+  so pads, plucks and breakdowns don't invent beats, and bass-line notes are told apart from kicks.
+  Each kick is then timed in the waveform itself: the low-passed energy shows where it starts, to
+  about a millisecond.
+- **Tempo**: the autocorrelation of the onsets, scored with the half-bar and the bar so that 3:2 and
+  octave misreadings lose, gives the beat period; a comb over the same onsets gives the phase. After
+  a pause, a seek, or kicks that keep landing off the grid, the phase is re-learnt from the next kick.
+- **Light**: kicks that repeat bar to bar, and every beat of a four-on-the-floor song, are predicted
+  and fired on the frame closest to the beat. A late detection of a beat that already flashed only
+  confirms it. Frames are timed for when they reach the screen, measured from Metal's presented
+  handlers.
+- **Song and colors**: Apple Events to the music app; album art from Spotify's CDN or straight from
+  Apple Music. The cover is clustered in OKLab (a perceptual color space) into its real color regions,
+  weighted by size and colorfulness, with small vivid accents kept. Each becomes light with its exact
+  hue, at the lightness where the screen shows that hue most vividly, so deep blues stay deep, browns
+  become amber rather than neon orange, and black-and-white covers get a soft tinted white. The rim
+  gradient is built and blended in OKLab on the CPU and shown exactly as chosen, and song changes
+  crossfade the whole rim in OKLab, without a jump when the palettes have different lengths.
+- **Drawing**: a Metal shader that only touches strips along the screen edges and around the notch,
+  with the frame rate dropped whenever nothing needs to move.
 
 ## Build from source
 
 Needs the Xcode Command Line Tools only.
 
 ```sh
-./build.sh      # builds build/Rimshot.app
-./package.sh    # builds a universal (Apple silicon + Intel) dist/Rimshot.zip
+./build.sh       # builds build/Rimshot.app
+./package.sh     # builds a universal (Apple silicon + Intel) dist/Rimshot.zip
+./beatbench.sh   # offline beat-sync bench (no audio permission needed); `./beatbench.sh check` fails on regressions
 ```
+
+`beatbench.sh` runs the app's real beat detector and light engine on synthetic songs and on the Apple
+Loops installed with macOS, and reports kick accuracy, timing against the beat, tempo lock, flashes
+per second and idle frame rates. Add `-quality extreme` for the 5.3 ms analysis step.

@@ -1,6 +1,7 @@
 import Accelerate
 import AudioToolbox
 import QuartzCore
+import Synchronization
 
 /// Realtime kick tracker. Fed the tap's buffers on the audio queue and publishes beats, loudness and
 /// a slow "breathing" value into `BeatState`. Allocation-free after `configure`.
@@ -8,15 +9,20 @@ import QuartzCore
 /// Onset strength is positive spectral flux over the kick band only (40–150 Hz), log-compressed
 /// relative to the band's recent peak so quiet and loud masters behave the same and hi-hats can't
 /// trigger it. A beat fires on the rising edge through an adaptive threshold
-/// `max(median + k·MAD over ~1 s, floor · recent flux peak)`; the floor is what keeps breakdowns
-/// and quiet passages from producing phantom beats. Off-beat bass notes are softened by comparing
-/// kick-band flux with low-mid (150–600 Hz) flux.
+/// `max(median + k·MAD over ~1 s, floor · recent flux peak)`. Off-beat bass notes are softened by
+/// comparing kick-band flux with low-mid (150–600 Hz) flux, and a kick only counts when the kick
+/// band actually carries energy (against the song's own kick level and the rest of the low/mid
+/// spectrum), so pads, plucks and breakdowns can't invent beats.
+///
+/// Each kick is stamped at its true start, found in the time domain (low-passed energy in 1.3 ms
+/// blocks), not at the end of the analysis hop that noticed it, which is 10–30 ms later.
 ///
 /// On top of that runs a tempo tracker: the autocorrelation of the last ~6 s of onset strength gives
 /// the beat period, a comb over the same signal gives the phase, and the resulting grid is
-/// published so the renderer can land pulses exactly on the beat (and fill single missed kicks).
-/// Once the grid is confident, onsets far from it (off-beat bass, syncopation) are demoted to
-/// accents instead of full beats.
+/// published so the renderer can land pulses exactly on the beat. After silence, a seek, or two
+/// strong kicks that agree with each other but not with the grid, the phase is re-learnt from the
+/// next kick instead of slowly dragged across. Weak, bass-like onsets far off a confident grid are
+/// demoted to accents; real kicks never are.
 final class BeatDetector: @unchecked Sendable {
     struct DebugRow {
         var time: Double, flux: Float, threshold: Float, ratio: Float, high: Float
@@ -39,12 +45,15 @@ final class BeatDetector: @unchecked Sendable {
     private var prevKick: [Float]
     private var prevMid: [Float]
     private var prevMidSelf: [Float]
+    private var fluxLag = 1      // hops between the spectra that flux compares
+    private var lagSlot = 0
 
     private var sampleRate: Double = 48_000
     private var hopSeconds: Double = 512.0 / 48_000
     private var kickBins = 2...6
     private var midBins = 7...26
     private var highBins = 64...341
+    private var fullBins = 2...64
 
     private var history: [Float]
     private var accentHistory: [Float]
@@ -58,15 +67,44 @@ final class BeatDetector: @unchecked Sendable {
     private var scratch: [Float]
 
     private var kickPeak: Float = 1e-6
+    private var kickRef: Float = 1e-9         // the song's kick level (slow), for the absolute gate
     private var midPeak: Float = 1e-6
     private var fluxPeak: Float = 1e-6
+    private var fluxRef: Float = 1e-6
+    private let refShare: Float = 0.22
+    private var kickRatioRef: Float = 4.0
     private var prevFlux: Float = 0
     private var lastBeat: Double = -10
     private var onsetWindowEnd: Double = 0
+    private var onsetBestEnergyShare: Float = 0
+    private var onsetHighFlux: Float = 0
     private var loudPeak: Float = 1e-4
     private var bassAverage: Float = 0
     private var breath: Float = 0
     private var gateOpen = false
+    private var silentSince: Double = 0
+    private var hopsSinceOpen = Int.max     // sounding hops since the silence gate last opened
+
+    // Detection settings. Fixed: the user's "Beat Punch" only changes how hard the light hits, never
+    // what counts as a beat (tuned on the synthetic and Apple Loops bench in tools/beatbench).
+    private let kMAD: Float = 2.24
+    private let floorShare: Float = 0.55
+    private let ratioGate: Float = 1.13
+    private let refractory = 0.182
+    private let accentMAD: Float = 2.64
+    private let accentFloor: Float = 0.49
+
+    // Onset timing: kick-band (low-passed) energy in 64-sample blocks, newest last.
+    private let blockSize = 64
+    private var blockEnergy = [Float](repeating: 0, count: 128)
+    private var blockWrite = 0
+    private var blockAcc: Float = 0
+    private var blockFill = 0
+    private var lpB0: Float = 0, lpB1: Float = 0, lpB2: Float = 0, lpA1: Float = 0, lpA2: Float = 0
+    private var lpX1: Float = 0, lpX2: Float = 0, lpY1: Float = 0, lpY2: Float = 0
+    /// Typical time from a kick's start to its detection; used where no clear start can be found and
+    /// to put the comb's (detection-time) phase on the same timeline as the corrected kick stamps.
+    private var detectionLag: Double = 0.016
 
     // Spectrum bands for the equalizer edges.
     static let bandCount = 24
@@ -75,12 +113,17 @@ final class BeatDetector: @unchecked Sendable {
     private var bandValue = [Float](repeating: 0, count: 24)
     private var bandFloor = [Float](repeating: 0.06, count: 24)
 
-    // The spectrum and loudness are delayed by the output latency (like the beats are stamped), so
-    // the equalizer stays in step with what you hear, e.g. on Bluetooth headphones.
+    // Everything continuous (spectrum, loudness, breathing, confidence, "sound present") is delayed
+    // by the output latency, like the beats are stamped, so it stays in step with what you hear.
+    // Sized for 3 s, enough for AirPlay.
+    private static let maxDelaySeconds = 3.0
     private var delayFrames = 1
     private var bandHistory = [Float](repeating: 0, count: 24)
     private var levelHistory = [Float](repeating: 0, count: 1)
     private var powerHistory = [Float](repeating: 0, count: 1)
+    private var breathHistory = [Float](repeating: 0, count: 1)
+    private var confidenceHistory = [Float](repeating: 0, count: 1)
+    private var soundHistory = [Bool](repeating: false, count: 1)
     private var historyWrite = 0
 
     // Tempo tracking: onset strength per hop over ~6 s, and the grid derived from it.
@@ -89,21 +132,32 @@ final class BeatDetector: @unchecked Sendable {
     private var envWrite = 0
     private var envFilled = 0
     private var envScratch = [Float](repeating: 0, count: 2048)
+    private var acfInput = [Float](repeating: 0, count: 2048)
+    private var combProfile = [Float](repeating: 0, count: 512)
     private var acf = [Float](repeating: 0, count: 512)
     private var hopsSinceTempo = 0
     private var period: Double = 0          // seconds per beat, 0 while unknown
     private var confidence: Float = 0
-    private var gridTime: Double = 0        // tap time of a beat on the grid
+    private var gridTime: Double = 0        // tap time of a beat on the grid (kick-start timeline)
     private var pendingPeriod: Double = 0
     private var pendingVotes = 0
+    private var stableEstimates = 0         // tempo estimates in a row that agreed within 2%
+    private var offGridPhase: Float = 0     // phase of the last strong off-grid kick
+    private var offGridRun = 0              // strong off-grid kicks in a row that agree on a phase
 
-    // Written from the control/main side, read per hop. Plain stores of word-sized values.
-    private var sensitivity: Float = 0.55
-    private var latency: Double = 0
-    private var tempoResetRequested = false
+    // Written from the control/main side, read per hop.
+    private let latencyBits = Atomic<UInt64>(0)
+    private let tempoResetRequested = Atomic<Bool>(false)
+    private let phaseResetRequested = Atomic<Bool>(false)
+
+    /// Called (on the audio queue) when sound returns after at least a second of silence.
+    var onSoundStart: (@Sendable () -> Void)?
 
     /// Forget the current tempo (a new song started).
-    func resetTempo() { tempoResetRequested = true }
+    func resetTempo() { tempoResetRequested.store(true, ordering: .releasing) }
+
+    /// Keep the tempo but re-learn where the beat falls (a seek, or playback resumed).
+    func resetPhase() { phaseResetRequested.store(true, ordering: .releasing) }
 
     /// Per-hop feature capture for tuning (`defaults write local.rimshot.app debugOnsets -bool true`).
     /// Never captures audio, only the numbers below.
@@ -140,8 +194,8 @@ final class BeatDetector: @unchecked Sendable {
 
     deinit { vDSP_destroy_fftsetup(fftSetup) }
 
-    /// Call before audio starts flowing (not concurrently with `process`). A 256-sample hop halves
-    /// detection latency at twice the (still tiny) CPU cost.
+    /// Call before audio starts flowing, never concurrently with `process` (the tap runs it on its
+    /// IO queue). A 256-sample hop halves detection latency at twice the (still tiny) CPU cost.
     func configure(sampleRate rate: Double, hop newHop: Int = 512) {
         sampleRate = rate > 0 ? rate : 48_000
         hop = newHop
@@ -151,6 +205,7 @@ final class BeatDetector: @unchecked Sendable {
         kickBins = bin(40)...max(bin(40) + 1, bin(150))
         midBins = (kickBins.upperBound + 1)...max(kickBins.upperBound + 2, bin(600))
         highBins = bin(1_500)...max(bin(1_500) + 1, bin(8_000))
+        fullBins = bin(40)...max(bin(40) + 2, bin(1_500))
         // 24 log-spaced bands from 40 Hz to 14 kHz, each at least one FFT bin wide.
         bandRanges = (0..<Self.bandCount).map { i in
             let f0 = 40 * pow(14_000.0 / 40, Double(i) / Double(Self.bandCount))
@@ -166,44 +221,68 @@ final class BeatDetector: @unchecked Sendable {
             let centre = 40 * pow(14_000.0 / 40, (Double(i) + 0.5) / Double(Self.bandCount))
             bandFloor[i] = Float(0.06 * min(1, 500 / centre))
         }
-        delayFrames = Int((0.7 / hopSeconds).rounded(.up)) + 1
+        delayFrames = Int((Self.maxDelaySeconds / hopSeconds).rounded(.up)) + 1
         bandHistory = [Float](repeating: 0, count: delayFrames * Self.bandCount)
         levelHistory = [Float](repeating: 0, count: delayFrames)
         powerHistory = [Float](repeating: 0, count: delayFrames)
+        breathHistory = [Float](repeating: 0, count: delayFrames)
+        confidenceHistory = [Float](repeating: 0, count: delayFrames)
+        soundHistory = [Bool](repeating: false, count: delayFrames)
         historyWrite = 0
-        // Tempo buffers sized for this rate: ~6 s of onsets, lags up to 1 s (and twice that).
+        // Tempo buffers sized for this rate: ~6 s of onsets, lags up to 1 s (and four times that).
         let envCount = Int((6.0 / hopSeconds).rounded(.up)) + 1
         env = [Float](repeating: 0, count: envCount)
         envScratch = [Float](repeating: 0, count: envCount)
-        acf = [Float](repeating: 0, count: 2 * Int((1.0 / hopSeconds).rounded(.up)) + 4)
+        acfInput = [Float](repeating: 0, count: envCount)
+        combProfile = [Float](repeating: 0, count: Int((1.05 / hopSeconds).rounded(.up)) + 2)
+        acf = [Float](repeating: 0, count: 4 * Int((1.0 / hopSeconds).rounded(.up)) + 8)
         bassAverage = 0; breath = 0; loudPeak = 1e-4
         let historyLength = min(max(Int(1.0 / hopSeconds), 16), 256)
-        if scratch.count < historyLength { scratch = [Float](repeating: 0, count: historyLength) }
         history = [Float](repeating: 0, count: historyLength)
         accentHistory = [Float](repeating: 0, count: historyLength)
         scratch = [Float](repeating: 0, count: historyLength)
-        prevHigh = [Float](repeating: 0, count: highBins.count)
+        // Flux compares each spectrum with the one ~10.7 ms earlier whatever the hop, so a 256-sample
+        // hop sees the same onset strengths as a 512-sample one (just twice as often).
+        fluxLag = max(1, Int((0.0107 * sampleRate / Double(hop)).rounded()))
+        lagSlot = 0
+        prevHigh = [Float](repeating: 0, count: highBins.count * fluxLag)
         highPeak = 1e-6; accentPeak = 1e-6; prevAccent = 0
-        prevKick = [Float](repeating: 0, count: kickBins.count)
-        prevMid = [Float](repeating: 0, count: midBins.count)
-        prevMidSelf = [Float](repeating: 0, count: midBins.count)
+        prevKick = [Float](repeating: 0, count: kickBins.count * fluxLag)
+        prevMid = [Float](repeating: 0, count: midBins.count * fluxLag)
+        prevMidSelf = [Float](repeating: 0, count: midBins.count * fluxLag)
         historyCount = 0
         historyIndex = 0
         ringWrite = 0
         pending = 0
-        kickPeak = 1e-6; midPeak = 1e-6; fluxPeak = 1e-6
+        kickPeak = 1e-6; midPeak = 1e-6; fluxPeak = 1e-6; fluxRef = 1e-6; kickRef = 1e-9
         prevFlux = 0
         gateOpen = false
+        silentSince = 0
+        hopsSinceOpen = Int.max
         envLength = min(Int(6.0 / hopSeconds), env.count)
         envWrite = 0; envFilled = 0; hopsSinceTempo = 0
-        period = 0; confidence = 0; gridTime = 0; pendingPeriod = 0; pendingVotes = 0
-    }
+        period = 0; confidence = 0; gridTime = 0; pendingPeriod = 0; pendingVotes = 0; offGridRun = 0
 
-    func setSensitivity(_ s: Double) { sensitivity = Float(min(max(s, 0), 1)) }
+        // Onset blocks: ~170 ms of history; 2nd-order Butterworth low-pass at 160 Hz (RBJ).
+        blockEnergy = [Float](repeating: 0, count: max(64, Int((0.17 * sampleRate) / Double(blockSize))))
+        blockWrite = 0; blockAcc = 0; blockFill = 0
+        let w0 = 2 * Double.pi * 160 / sampleRate
+        let alpha = sin(w0) / (2 * 0.7071)
+        let a0 = 1 + alpha
+        lpB0 = Float((1 - cos(w0)) / 2 / a0)
+        lpB1 = Float((1 - cos(w0)) / a0)
+        lpB2 = lpB0
+        lpA1 = Float(-2 * cos(w0) / a0)
+        lpA2 = Float((1 - alpha) / a0)
+        lpX1 = 0; lpX2 = 0; lpY1 = 0; lpY2 = 0
+        detectionLag = 0.5 * hopSeconds + 0.012
+    }
 
     /// Seconds between the tap seeing audio and the listener hearing it (output device latency
     /// plus the user's sync offset). Beats are stamped this far in the future.
-    func setLatency(_ seconds: Double) { latency = seconds }
+    func setLatency(_ seconds: Double) { latencyBits.store(seconds.bitPattern, ordering: .relaxed) }
+
+    private var latency: Double { Double(bitPattern: latencyBits.load(ordering: .relaxed)) }
 
     /// Feed one IO buffer. `hostTime` is the buffer's `mHostTime`.
     func process(_ abl: UnsafeMutableAudioBufferListPointer, interleaved: Bool, channels: Int, hostTime: UInt64) {
@@ -235,9 +314,24 @@ final class BeatDetector: @unchecked Sendable {
     }
 
     @inline(__always)
-    private func push(_ x: Float, at bufferStart: Double, index: Int) {
-        ring[ringWrite] = x.isFinite ? x : 0   // one bad sample must never poison the analysis
+    private func push(_ sample: Float, at bufferStart: Double, index: Int) {
+        let x = sample.isFinite ? sample : 0   // one bad sample must never poison the analysis
+        ring[ringWrite] = x
         ringWrite = (ringWrite + 1) & (fftSize - 1)
+
+        // Kick-band energy envelope for onset timing.
+        let y = lpB0 * x + lpB1 * lpX1 + lpB2 * lpX2 - lpA1 * lpY1 - lpA2 * lpY2
+        lpX2 = lpX1; lpX1 = x
+        lpY2 = lpY1; lpY1 = y.isFinite && abs(y) < 1e6 ? y : 0
+        blockAcc += lpY1 * lpY1
+        blockFill += 1
+        if blockFill == blockSize {
+            blockEnergy[blockWrite] = blockAcc
+            blockWrite = blockWrite + 1 == blockEnergy.count ? 0 : blockWrite + 1
+            blockAcc = 0
+            blockFill = 0
+        }
+
         pending += 1
         if pending >= hop {
             pending = 0
@@ -245,7 +339,54 @@ final class BeatDetector: @unchecked Sendable {
         }
     }
 
+    /// The true start of the kick that was just detected at `time` (the end of the newest hop):
+    /// where the kick band's energy first rises through 10% of its way from the floor before the hit
+    /// to the hit's peak. Falls back to the typical detection lag when there's no clear rise.
+    private func kickStart(detectedAt time: Double) -> Double {
+        let n = blockEnergy.count
+        let blockSeconds = Double(blockSize) / sampleRate
+        // Hops are multiples of the block size, so the newest complete block ends exactly at `time`.
+        let lookback = min(Int(0.05 / blockSeconds), n - 1)        // the peak is in the last 50 ms
+        let floorSpan = min(Int(0.06 / blockSeconds), n - lookback - 1)
+        @inline(__always) func e(_ back: Int) -> Float { blockEnergy[(blockWrite - 1 - back + 2 * n) % n] }
+        var peakBack = 0
+        var peak: Float = 0
+        for b in 0..<lookback where e(b) > peak { peak = e(b); peakBack = b }
+        var floor = Float.greatestFiniteMagnitude
+        for b in peakBack..<(peakBack + floorSpan) { floor = min(floor, e(b)) }
+        let fallback = time - detectionLag
+        guard peak > 2.5 * floor, peak > 1e-9 else { return fallback }
+        let threshold = floor + 0.1 * (peak - floor)
+        // Walk back from the peak to the earliest block above the threshold. A low note's energy dips
+        // twice per cycle (1-2 blocks), so only a gap of more than 3 blocks counts as "before the hit".
+        var b = peakBack
+        var k = peakBack + 1
+        while k < peakBack + floorSpan, k - b <= 3 {
+            if e(k) > threshold { b = k }
+            k += 1
+        }
+        // Block `b` is the first above the threshold; interpolate where in the step from `b + 1` it crossed.
+        let above = e(b), below = e(b + 1)
+        let frac = above > below ? Double((threshold - below) / (above - below)) : 0
+        // Block b spans [time - (b+1)·blk, time - b·blk]; energy is the block's sum, so take its start
+        // and move later by how far into it the crossing is.
+        let start = time - Double(b + 1) * blockSeconds + frac * blockSeconds - 0.0015
+        guard start <= time, time - start < 0.08 else { return fallback }
+        detectionLag += 0.1 * ((time - start) - detectionLag)
+        return start
+    }
+
     private func analyse(at time: Double) {
+        if tempoResetRequested.exchange(false, ordering: .acquiringAndReleasing) {
+            envFilled = 0; period = 0; confidence = 0; gridTime = 0; pendingVotes = 0; offGridRun = 0; stableEstimates = 0
+            // Auto-calibrate every feature cleanly for the new song (levels, EQ peaks, bass, accents, kick shape).
+            kickPeak = 1e-6; fluxPeak = 1e-6; fluxRef = 1e-6; kickRef = 1e-9; midPeak = 1e-6; kickRatioRef = 4.0
+            highPeak = 1e-6; accentPeak = 1e-6; loudPeak = 1e-4; bassAverage = 0; breath = 0
+            prevFlux = 0; prevAccent = 0; historyCount = 0; historyIndex = 0; lastBeat = -10; lastAccent = -10
+            for i in 0..<Self.bandCount { bandPeak[i] = 1e-6; bandValue[i] = 0 }
+        }
+        if phaseResetRequested.exchange(false, ordering: .acquiringAndReleasing) { forgetPhase() }
+
         let n = fftSize
         // Unroll the ring so the newest sample is last.
         let tail = n - ringWrite
@@ -262,7 +403,16 @@ final class BeatDetector: @unchecked Sendable {
             vDSP_rmsqv(f.baseAddress! + (n - hop), 1, &rms, vDSP_Length(hop))
         }
         let db = 20 * log10f(max(rms, 1e-9))
-        if gateOpen, db < -60 { gateOpen = false } else if !gateOpen, db > -50 { gateOpen = true }
+        if gateOpen, db < -60 {
+            gateOpen = false
+            silentSince = time
+        } else if !gateOpen, db > -50 {
+            gateOpen = true
+            hopsSinceOpen = 0
+            // Back from a pause (or a gap in the track): the beat can land anywhere now.
+            if silentSince > 0, time - silentSince >= 0.25 { forgetPhase() }
+            if silentSince == 0 || time - silentSince >= 1.0 { onSoundStart?() }
+        }
 
         if !gateOpen {
             // Silence still counts as time passing: the tempo tracker measures periods in hops, so
@@ -314,29 +464,43 @@ final class BeatDetector: @unchecked Sendable {
         }
 
         // Level-relative log compression: v = log1p(10 · mag / recentPeak).
-        var kickMax: Float = 0, midMax: Float = 0, bassEnergy: Float = 0
+        var kickMax: Float = 0, midMax: Float = 0, bassEnergy: Float = 0, fullEnergy: Float = 0
         for k in kickBins { kickMax = max(kickMax, mags[k]); bassEnergy += mags[k] * mags[k] }
         for k in midBins { midMax = max(midMax, mags[k]) }
+        for k in fullBins { fullEnergy += mags[k] * mags[k] }
         kickPeak = max(kickMax, kickPeak * expf(-dt / 6))
         midPeak = max(midMax, midPeak * expf(-dt / 6))
+        kickRef = max(kickMax, kickRef * expf(-dt / 30))
+        // Share of the 40 Hz–1.5 kHz energy that sits in the kick band. A kick dominates it for a
+        // moment; pads, plucks, vocals and guitars don't.
+        let kickShare = bassEnergy / max(fullEnergy, 1e-12)
 
         var kickFlux: Float = 0
+        let kickBase = lagSlot * kickBins.count, midBase = lagSlot * midBins.count, highBase = lagSlot * highBins.count
+        lagSlot = (lagSlot + 1) % fluxLag
         for (j, k) in kickBins.enumerated() {
             let v = log1pf(10 * mags[k] / kickPeak)
-            kickFlux += max(0, v - prevKick[j])
-            prevKick[j] = v
+            kickFlux += max(0, v - prevKick[kickBase + j])
+            prevKick[kickBase + j] = v
         }
         // Low-mid flux two ways: against the kick band's reference (compares actual energy, used
         // for strength) and against its own reference (tells kicks from bass-note changes).
         var midFlux: Float = 0, midFluxSelf: Float = 0
         for (j, k) in midBins.enumerated() {
             let v = log1pf(10 * mags[k] / kickPeak)
-            midFlux += max(0, v - prevMid[j])
-            prevMid[j] = v
+            midFlux += max(0, v - prevMid[midBase + j])
+            prevMid[midBase + j] = v
             let w = log1pf(10 * mags[k] / midPeak)
-            midFluxSelf += max(0, w - prevMidSelf[j])
-            prevMidSelf[j] = w
+            midFluxSelf += max(0, w - prevMidSelf[midBase + j])
+            prevMidSelf[midBase + j] = w
         }
+        // The first hop(s) after the gate opens compare against a spectrum from before the sound (silence,
+        // or wherever playback was paused): that jump is the music starting, not an onset. Counted as
+        // flux it would set the peak trackers several times higher than any kick, and the threshold
+        // would then miss every kick for the next two seconds.
+        let fresh = hopsSinceOpen < fluxLag
+        if hopsSinceOpen < Int.max { hopsSinceOpen += 1 }
+        if fresh { kickFlux = 0; midFlux = 0; midFluxSelf = 0 }
         let lo = kickFlux / Float(kickBins.count)
         let mid = midFlux / Float(midBins.count)
         let midSelf = midFluxSelf / Float(midBins.count)
@@ -344,15 +508,14 @@ final class BeatDetector: @unchecked Sendable {
 
         // Adaptive threshold: median + k·MAD over the last second, floored by the recent peak.
         fluxPeak = max(flux, fluxPeak * expf(-dt / 3))
+        fluxRef = max(flux, fluxRef * expf(-dt / 10))
         history[historyIndex] = flux
         historyIndex = (historyIndex + 1) % history.count
         historyCount = min(historyCount + 1, history.count)
         let (median, mad) = medianAndMAD(of: history)
-        let sens = sensitivity
-        let kMAD = 2.6 - 1.2 * sens
-        let floorShare = 0.5 - 0.27 * sens
-        let threshold = max(median + kMAD * mad, floorShare * fluxPeak, 0.02)
-        let refractory = 0.2 - 0.06 * Double(sens)
+        // The song's own kicks (fluxRef, ~20 s memory) set an absolute floor too: in a long breakdown
+        // the recent peak decays until the shimmer of a sustained bass or pad would pass for a kick.
+        let threshold = max(median + kMAD * mad, floorShare * fluxPeak, refShare * fluxRef, 0.02)
 
         // Accents: snares, claps and other sharp hits, from flux in 1.5–8 kHz. They make the
         // travelling lights sparkle; hi-hats are kept small by the same threshold rule as kicks.
@@ -362,70 +525,114 @@ final class BeatDetector: @unchecked Sendable {
         var highFlux: Float = 0
         for (j, k) in highBins.enumerated() {
             let v = log1pf(10 * mags[k] / highPeak)
-            highFlux += max(0, v - prevHigh[j])
-            prevHigh[j] = v
+            highFlux += max(0, v - prevHigh[highBase + j])
+            prevHigh[highBase + j] = v
         }
-        highFlux /= Float(highBins.count)
+        highFlux = fresh ? 0 : highFlux / Float(highBins.count)
         accentPeak = max(highFlux, accentPeak * expf(-dt / 3))
 
         // Onset strength for the tempo tracker: kick-led, with some help from the highs for music
-        // without a steady kick.
-        env[envWrite] = flux / max(fluxPeak, 1e-6) + 0.5 * highFlux / max(accentPeak, 1e-6)
+        // without a steady kick. Detected kicks add a clean impulse at their true start (below):
+        // raw flux depends on where in a hop a kick happens to fall, which at 150 BPM (37.5 hops)
+        // makes every other kick look weaker and the half tempo look stronger.
+        env[envWrite] = 0.5 * flux / max(fluxPeak, 1e-6) + 0.5 * highFlux / max(accentPeak, 1e-6)
         envWrite = (envWrite + 1) % envLength
         envFilled = min(envFilled + 1, envLength)
-        if tempoResetRequested {
-            tempoResetRequested = false
-            envFilled = 0; period = 0; confidence = 0; gridTime = 0; pendingVotes = 0
-        }
         hopsSinceTempo += 1
         if hopsSinceTempo * hop >= Int(sampleRate / 2) {
             hopsSinceTempo = 0
             estimateTempo(now: time)
         }
 
-        var beat: Float?
-        var accent: Float?
+        var beat: (time: Double, strength: Float)?
+        var accent: (time: Double, strength: Float)?
         // A kick's onset is concentrated below 150 Hz; a bass-line note change lights up the low
-        // mids just as much. On a synthetic mix with an off-beat saw bass, the self-referenced
-        // low/mid ratio was never below 1.0 for kicks but was for 31 of 43 bass-note triggers;
-        // the energy ratio then scales strength (kicks ~5-7, bass notes ~3).
-        let gate = 1.25 - 0.4 * sens
+        // mids just as much. The self-referenced low/mid ratio tells them apart, and the energy
+        // ratio then scales strength (kicks ~5-7, bass notes ~3).
         let ratio = lo / max(midSelf, 1e-6)
-        let gridPhase = phaseOnGrid(time)
         // An onset opens a short window: a kick's very first instant (its click) is broadband and can
         // fail the kick/bass test, while the next few clearly pass. Fire on the first instant that does.
         if flux > threshold, prevFlux <= threshold, time - lastBeat > refractory, historyCount > 8 {
             onsetWindowEnd = time + 0.03
+            onsetBestEnergyShare = 0
+            onsetHighFlux = 0
         }
-        if time <= onsetWindowEnd, flux > threshold, ratio >= gate {
+        onsetBestEnergyShare = max(onsetBestEnergyShare, kickShare)
+        onsetHighFlux = max(onsetHighFlux, highFlux / max(accentPeak, 1e-6))
+        // Absolute gate: the kick band must be within 24 dB of the song's kicks and carry a real share
+        // of the low/mid energy. Relative flux alone fires on any sustained pad or pluck.
+        // A kick's beater gives a click up high as well; a synth bass note starting is nothing but
+        // low end. Pure low end with no transient above 1.5 kHz is a bass note, not a kick.
+        let onBeatHint = period > 0 && confidence > 0.55 && abs(phaseOnGrid(time) ?? 1) < 0.14 && flux > 0.65 * fluxPeak
+        let bassNote = onsetBestEnergyShare > 0.85 && onsetHighFlux < 0.15 && !onBeatHint
+        let hasKickEnergy = kickMax > 0.063 * kickRef && onsetBestEnergyShare > 0.15 && !bassNote
+        if time <= onsetWindowEnd, flux > threshold, ratio >= ratioGate, hasKickEnergy {
             onsetWindowEnd = 0
-            let kickness = min(max((lo / max(mid, 1e-6) - 1) / 4, 0.4), 1)
+            let kRatio = lo / max(mid, 1e-6)
+            kickRatioRef += 0.15 * (kRatio - kickRatioRef)
+            let kickness = min(max(kRatio / max(kickRatioRef, 1.8), 0.45), 1)
             let strength = min(max(flux / fluxPeak, 0.35), 1) * kickness
-            if let ph = gridPhase, abs(ph) > 0.2 {
-                // Well off the beat grid: an off-beat bass note or syncopation. Sparkle, don't flash.
-                accent = strength * 0.6
+            let start = kickStart(detectedAt: time)
+            let ph = phaseOnGrid(start)
+            // The first seconds of the music (or of a new song), before the grid is trusted.
+            let early = period == 0 || Double(hopsSinceOpen) * hopSeconds < 8
+            if let ph, abs(ph) > 0.2 {
+                if flux < 0.85 * fluxPeak && onsetBestEnergyShare > 0.8 && (confidence > 0.6 || early) {
+                    // Weaker than the song's kicks, nothing but low end, and well off a confident
+                    // grid: an off-beat bass note. Sparkle, don't flash.
+                    accent = (start, strength * 0.6)
+                } else {
+                    // A real kick off the grid (syncopation, or the grid is wrong): flash it, but don't
+                    // let it drag the grid. Two in a row at the same phase mean the grid is wrong.
+                    beat = (start, strength * 0.8)
+                    if flux >= 0.7 * fluxPeak {
+                        var gap = abs(ph - offGridPhase)
+                        gap = min(gap, 1 - gap)
+                        offGridRun = offGridRun > 0 && gap < 0.08 ? offGridRun + 1 : 1
+                        offGridPhase = ph
+                        if offGridRun >= 2 { forgetPhase(); anchorPhase(at: start) }
+                    }
+                }
+            } else if ph == nil, early, flux < 0.85 * fluxPeak, onsetBestEnergyShare > 0.8 {
+                // No trusted grid yet in the first seconds of the music (or of a new song): an onset
+                // weaker than the song's kicks with nothing but low end is far more often a bass note
+                // than a kick. Sparkle until the tempo tracker can tell. Later on, a song whose grid
+                // never locks keeps all its kicks (808s are pure low end too).
+                accent = (start, strength * 0.6)
             } else {
-                beat = strength
-                // Phase-lock: each on-beat kick pulls the grid a quarter of the way onto itself.
-                if let ph = gridPhase { gridTime += 0.25 * Double(ph) * period }
+                beat = (start, strength)
+                offGridRun = 0
+                if let ph, abs(ph) < 0.12 {
+                    // Phase-lock: each kick right on the beat pulls the grid a quarter of the way
+                    // onto itself. Kicks further off are left to the comb, so a syncopated kick
+                    // can't drag the grid onto itself.
+                    gridTime += 0.25 * Double(ph) * period
+                } else if period > 0, gridTime == 0, strength > 0.45 {
+                    // Tempo known, phase not (after silence or a seek): this kick is a beat.
+                    anchorPhase(at: start)
+                }
             }
             lastBeat = time
+            if let b = beat { addKickImpulse(at: b.time, now: time) }
         }
         prevFlux = flux
 
         accentHistory[historyIndex == 0 ? accentHistory.count - 1 : historyIndex - 1] = highFlux
         let (aMedian, aMAD) = medianAndMAD(of: accentHistory)
-        let aThreshold = max(aMedian + (3.0 - 1.2 * sens) * aMAD, (0.55 - 0.2 * sens) * accentPeak, 1e-3)
+        let aThreshold = max(aMedian + accentMAD * aMAD, accentFloor * accentPeak, 1e-3)
         if highFlux > aThreshold, prevAccent <= aThreshold, time - lastAccent > 0.09, historyCount > 8 {
-            accent = max(accent ?? 0, min(max(highFlux / accentPeak, 0.3), 1))
+            let s = min(max(highFlux / accentPeak, 0.3), 1)
+            // High-band onsets are sharp, so their detection lag is about half a hop.
+            let t = time - 0.5 * hopSeconds - 0.004
+            if let a = accent { accent = (a.time, max(a.strength, s)) } else { accent = (t, s) }
             lastAccent = time
         }
         prevAccent = highFlux
 
         if debug {
             let row = DebugRow(time: time, flux: flux, threshold: threshold, ratio: ratio, high: highFlux,
-                               beat: beat ?? 0, accent: accent ?? 0, period: period, confidence: confidence,
-                               phase: gridPhase ?? .nan)
+                               beat: beat?.strength ?? 0, accent: accent?.strength ?? 0, period: period,
+                               confidence: confidence, phase: phaseOnGrid(time) ?? .nan)
             debugLock.lock(); debugRows.append(row); debugLock.unlock()
         }
 
@@ -439,6 +646,31 @@ final class BeatDetector: @unchecked Sendable {
         loudPeak = max(rms, loudPeak * expf(-dt / 5))
         let level = min(rms / max(loudPeak, 1e-5), 1)
         publish(time: time, level: level, power: rms * rms, beat: beat, accent: accent, sounding: true)
+    }
+
+    /// Adds a unit impulse to the onset signal at the kick's true start, split between the two hops
+    /// it falls between.
+    private func addKickImpulse(at start: Double, now time: Double) {
+        let back = (time - start) / hopSeconds          // hops before the newest entry
+        guard back >= 0, back + 2 < Double(envFilled) else { return }
+        let newest = (envWrite - 1 + envLength) % envLength
+        let whole = Int(back), frac = Float(back - Double(whole))
+        let i0 = (newest - whole + envLength) % envLength
+        let i1 = (i0 - 1 + envLength) % envLength
+        env[i0] += 1 - frac
+        env[i1] += frac
+    }
+
+    /// Phase unknown: keep the tempo, drop the grid and the onset history that would drag it back.
+    private func forgetPhase() {
+        gridTime = 0
+        envFilled = 0
+        offGridRun = 0
+    }
+
+    private func anchorPhase(at time: Double) {
+        gridTime = time
+        offGridRun = 0
     }
 
     /// Where `time` falls relative to the beat grid, in beats: 0 on a beat, ±0.5 halfway between.
@@ -472,26 +704,50 @@ final class BeatDetector: @unchecked Sendable {
         envScratch.withUnsafeMutableBufferPointer { x in
             var neg = -mean
             vDSP_vsadd(x.baseAddress!, 1, &neg, x.baseAddress!, 1, vDSP_Length(n))
-            vDSP_dotpr(x.baseAddress!, 1, x.baseAddress!, 1, &energy, vDSP_Length(n))
+        }
+        // The autocorrelation runs on a smoothed copy: onsets are only a hop or two wide, so a beat
+        // period that falls between two whole hops (150 BPM is 37.5 hops) would split its peak and
+        // lose to the half tempo, whose period is a whole number of hops.
+        acfInput.withUnsafeMutableBufferPointer { y in
+            envScratch.withUnsafeBufferPointer { x in
+                for i in 0..<n {
+                    let a = x[max(i - 2, 0)], b = x[max(i - 1, 0)], c = x[i], d = x[min(i + 1, n - 1)], e = x[min(i + 2, n - 1)]
+                    y[i] = 0.0625 * a + 0.25 * b + 0.375 * c + 0.25 * d + 0.0625 * e
+                }
+            }
+            vDSP_dotpr(y.baseAddress!, 1, y.baseAddress!, 1, &energy, vDSP_Length(n))
             energy /= Float(n)
             guard energy > 1e-6 else { return }
             acf.withUnsafeMutableBufferPointer { r in
-                for lag in minLag...(2 * maxLag + 1) where lag < n {
+                for lag in minLag...(4 * maxLag + 3) where lag < r.count {
+                    guard lag < n else { r[lag] = 0; continue }
                     var v: Float = 0
-                    vDSP_dotpr(x.baseAddress! + lag, 1, x.baseAddress!, 1, &v, vDSP_Length(n - lag))
+                    vDSP_dotpr(y.baseAddress! + lag, 1, y.baseAddress!, 1, &v, vDSP_Length(n - lag))
                     r[lag] = v / Float(n - lag) / energy
                 }
             }
         }
         guard energy > 1e-6 else { return }
 
+        // Score each beat period by its own periodicity plus that of the half bar and the bar (a
+        // whole pattern repeats every 4 beats), so a 3:2 or 4:3 misreading, whose "bar" doesn't
+        // line up, loses to the true beat. A broad preference around 120 BPM settles octaves.
+        let usable = min(n - n / 4, acf.count)
+        // The multiples are searched within ± half a hop per multiple: 4 × 37 hops is 148, but the
+        // bar of a 37.5-hop beat is at 150.
+        func r(_ lag: Int, _ spread: Int) -> Float {
+            var v: Float = 0
+            for j in max(lag - spread, 0)...(lag + spread) where j < usable { v = max(v, acf[j]) }
+            return v
+        }
+        let w2: Float = 0.5, w4: Float = 1.0, sigma = 0.9
         var best = minLag
         var bestScore: Float = -.infinity
         for lag in minLag...maxLag {
             let bpm = 60 / (Double(lag) * hopSeconds)
-            let octaves = log2(bpm / 120) / 0.9
+            let octaves = log2(bpm / 120) / sigma
             let prior = Float(exp(-0.5 * octaves * octaves))
-            let score = (acf[lag] + 0.5 * max(acf[2 * lag], 0)) * prior
+            let score = (acf[lag] + w2 * r(2 * lag, 1) + w4 * r(4 * lag, 2)) * prior
             if score > bestScore { bestScore = score; best = lag }
         }
         // Sub-hop precision from a parabola through the peak.
@@ -504,7 +760,7 @@ final class BeatDetector: @unchecked Sendable {
         }
         let acfPeriod = lagF * hopSeconds
         guard acfPeriod > Double(minLag) * hopSeconds * 0.95, acfPeriod < Double(maxLag) * hopSeconds * 1.05 else { return }
-        let newConfidence = min(max(acf[best], 0), 1)
+        let acfConfidence = min(max(acf[best], 0), 1)
 
         // Refine period and phase together with a comb over the rising edges of the onset signal
         // (the same moment the beat detector fires on): try periods within ±4% of the estimate and
@@ -514,13 +770,16 @@ final class BeatDetector: @unchecked Sendable {
             if n > 1 { for i in stride(from: n - 1, to: 0, by: -1) { x[i] = max(x[i] - x[i - 1], 0) } }
             x[0] = 0
         }
+        // The comb's profile over phase is smoothed across ±2 hops before its peak is taken: a real
+        // beat's onsets (kick, snare, hats, each a hop or so apart) spread over a few hops, while a
+        // lone crisp off-beat hit (a swung hi-hat) sits in one and would otherwise win.
         var bestPeriod = acfPeriod, bestOffset = 0.0
         var bestComb: Float = -.infinity
         for step in -16...16 {
             let candidate = acfPeriod * (1 + Double(step) * 0.0025)
             let periodHops = candidate / hopSeconds
-            let span = min(Int(periodHops.rounded()), maxLag + 1)
-            guard span >= 2 else { continue }
+            let span = min(Int(periodHops.rounded()), maxLag + 1, combProfile.count)
+            guard span >= 5 else { continue }
             let beats = max(1, min(12, Int(Double(n - 1 - span) / periodHops)))
             for j in 0..<span {
                 var sum: Float = 0
@@ -528,13 +787,24 @@ final class BeatDetector: @unchecked Sendable {
                     let i = n - 1 - j - Int((Double(k) * periodHops).rounded())
                     if i >= 0 { sum += envScratch[i] }
                 }
-                if sum > bestComb { bestComb = sum; bestPeriod = candidate; bestOffset = Double(j) }
+                combProfile[j] = sum
+            }
+            for j in 0..<span {
+                // Circular over one period, weights 1 2 3 2 1.
+                @inline(__always) func c(_ o: Int) -> Float { combProfile[(j + o + span) % span] }
+                let smoothed = (c(-2) + 2 * c(-1) + 3 * c(0) + 2 * c(1) + c(2)) / 9
+                if smoothed > bestComb { bestComb = smoothed; bestPeriod = candidate; bestOffset = Double(j) }
             }
         }
         let newPeriod = bestPeriod
         guard newPeriod > 0.25, newPeriod < 1.05 else { return }
 
         // Keep a steady tempo through small wobbles; switch only when a new one is seen twice.
+        // A period that fresh windows keep agreeing on is trustworthy even when the pattern is busy
+        // enough to keep its autocorrelation modest (most hip-hop and live drums).
+        if period > 0, abs(newPeriod - period) / period < 0.02 { stableEstimates = min(stableEstimates + 1, 12) } else { stableEstimates = 0 }
+        let agreement = stableEstimates >= 6 ? min(0.85, 0.08 * Float(stableEstimates)) : 0
+        let newConfidence = max(acfConfidence, agreement)
         if period == 0 || abs(newPeriod - period) / period < 0.04 {
             period = period == 0 ? newPeriod : period * 0.6 + newPeriod * 0.4
             pendingVotes = 0
@@ -548,6 +818,7 @@ final class BeatDetector: @unchecked Sendable {
         confidence = confidence * 0.6 + newConfidence * 0.4
 
         // Phase: blend the comb's estimate into the grid (the per-beat phase lock does the fine work).
+        // The comb's edges come mostly from the kick impulses, which already sit at true kick starts.
         let observed = time - bestOffset * hopSeconds
         if gridTime == 0 {
             gridTime = observed
@@ -575,34 +846,37 @@ final class BeatDetector: @unchecked Sendable {
         }
     }
 
-    private func publish(time: Double, level: Float, power: Float, beat: Float?, accent: Float?, sounding: Bool) {
-        let breath = sounding ? self.breath : 0
+    private func publish(time: Double, level: Float, power: Float,
+                         beat: (time: Double, strength: Float)?, accent: (time: Double, strength: Float)?,
+                         sounding: Bool) {
         let lat = latency
-        let tempoPeriod = period, tempoGrid = gridTime, tempoConfidence = confidence
+        let tempoPeriod = period, tempoGrid = gridTime
 
-        // Store this hop's spectrum and loudness, then publish the ones from `latency` ago.
+        // Store this hop's continuous values, then publish the ones from `latency` ago.
         let n = Self.bandCount
         for i in 0..<n { bandHistory[historyWrite * n + i] = sounding ? bandValue[i] : 0 }
         levelHistory[historyWrite] = level
         powerHistory[historyWrite] = power
+        breathHistory[historyWrite] = sounding ? breath : 0
+        confidenceHistory[historyWrite] = confidence
+        soundHistory[historyWrite] = sounding
         let back = min(max(Int((lat / hopSeconds).rounded()), 0), delayFrames - 1)
         let read = (historyWrite - back + delayFrames) % delayFrames
         historyWrite = (historyWrite + 1) % delayFrames
+        // When the hop being published reaches the listener.
+        let heardAt = time - Double(back) * hopSeconds + lat
 
         BeatState.shared.update { s in
             s.level = self.levelHistory[read]
             s.power = self.powerHistory[read]
-            s.breath = breath
+            s.breath = self.breathHistory[read]
+            s.tempoConfidence = self.confidenceHistory[read]
             s.period = tempoPeriod
             s.gridTime = tempoGrid > 0 ? tempoGrid + lat : 0
-            s.tempoConfidence = sounding ? tempoConfidence : 0
             for i in 0..<n { s.bands[i] = self.bandHistory[read * n + i] }
-            if sounding { s.lastSoundTime = time }
-            if let beat { s.addBeat(at: time + lat, strength: beat) }
-            if let accent {
-                s.accentTime = time + lat
-                s.accentStrength = accent
-            }
+            if self.soundHistory[read] { s.lastSoundTime = heardAt }
+            if let beat { s.kicks.add(beat.time + lat, beat.strength) }
+            if let accent { s.accents.add(accent.time + lat, accent.strength) }
         }
     }
 }

@@ -1,9 +1,12 @@
 /// Metal source for the rim light, compiled at launch with `makeLibrary(source:)`.
-/// Keep `Uniforms` in sync with `GlowView.uniforms` in Overlay.swift.
+/// Keep `Uniforms` in sync with `GlowUniforms` in Overlay.swift (checked at startup).
 ///
-/// Each display is drawn as four strips along its edges, so only those pixels are rendered and
-/// composited. Every strip runs the same shader in whole-screen coordinates: `origin` is where the
-/// strip sits on the screen, `size` is the whole screen.
+/// Each display is drawn as up to five strips along its edges (and around the notch), so only those
+/// pixels are rendered and composited. Every strip runs the same shader in whole-screen coordinates:
+/// `origin` is where the strip sits on the screen, `size` is the whole screen.
+///
+/// Colours come from a 256-stop palette ring (`lut`) that the CPU builds and blends in OKLab, so
+/// what's on screen is exactly the palette Rimshot chose, with perceptual blends between colours.
 let glowShaderSource = """
 #include <metal_stdlib>
 using namespace metal;
@@ -16,22 +19,21 @@ struct Uniforms {
     float  corner;      // display corner radius in pixels
     float  intensity;   // master brightness (already includes fade in/out)
     float  phase;       // slow rotation of the base gradient around the rim, wraps at 1
-    float  clock;       // animation clock in seconds (frozen in No Animation)
+    float  clock;       // animation clock in seconds (frozen in Still)
     float  pulse;       // beat envelope, 0..1, jumps on each beat then decays
     float  level;       // smoothed loudness / breathing, 0..1
     float  travel;      // position of the travelling lights around the rim, wraps at 1
     float  edr;         // extended-range headroom multiplier (1 when rendering SDR)
     float  linearOut;   // 1 when the target is a linear extended-range buffer
-    float  colorCount;
+    float  frameIndex;  // changes every frame, for the dither
     float  streaks;     // how strong the travelling lights are, 0..1
     float  accent;      // snare/clap sparkle envelope, 0..1
     float  quality;     // 0 low, 1 normal, 2 extreme
     float4 notch;       // x, y, w, h in pixels, top-left origin; w == 0 when there is no notch
-    float4 colors[6];   // sRGB
     float  bands[24];   // smoothed spectrum, 0..1, bass first
     float  drop;        // burst after a breakdown, 0..1
     float  eqAmount;    // how strongly the spectrum shapes the rim, 0..1
-    float  pad0;
+    float  proportionalAlbumColor;
     float  pad1;
 };
 
@@ -58,18 +60,46 @@ static float3 toLinear(float3 c) {
     return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
 }
 
-static float hash(float2 p) {
-    return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
+static float3 toGamma(float3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
 }
 
-static float3 paletteAt(constant Uniforms& u, float t) {
-    int n = max(int(u.colorCount), 1);
-    float f = fract(t) * float(n);
-    int i0 = int(floor(f)) % n;
-    int i1 = (i0 + 1) % n;
-    // Short transitions: each colour holds its own stretch, so opposite colours don't spend half
-    // the rim as their muddy in-between.
-    return mix(u.colors[i0].rgb, u.colors[i1].rgb, smoothstep(0.25, 0.75, fract(f)));
+static float3 oklab(float3 p3) {
+    float3 c = toLinear(p3);
+    float3 lms = float3(0.4813873939 * c.r + 0.4621125371 * c.g + 0.0565000705 * c.b,
+                        0.2288225632 * c.r + 0.6532215125 * c.g + 0.1179559252 * c.b,
+                        0.0839493105 * c.r + 0.2241824719 * c.g + 0.6918682323 * c.b);
+    lms = pow(max(lms, 0.0), 1.0 / 3.0);
+    return float3(0.2104542553 * lms.x + 0.7936177850 * lms.y - 0.0040720468 * lms.z,
+                  1.9779984951 * lms.x - 2.4285922050 * lms.y + 0.4505937099 * lms.z,
+                  0.0259040371 * lms.x + 0.7827717662 * lms.y - 0.8086757660 * lms.z);
+}
+
+static float3 fromOklab(float3 lab) {
+    float l = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+    float m = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+    float s = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    return toGamma(float3(3.1275980365 * l - 2.2569789321 * m + 0.1293808914 * s,
+                          -1.0908951434 * l + 2.4132402457 * m - 0.3223450984 * s,
+                          -0.0260167007 * l - 0.5080943481 * m + 1.5341110270 * s));
+}
+
+/// Integer hash (PCG 2D), uniform in 0..1 for both components.
+static float2 hash2(uint2 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+    v = v ^ (v >> 16u);
+    v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+    v = v ^ (v >> 16u);
+    return float2(v) * (1.0 / 4294967295.0);
+}
+
+static float3 paletteAt(texture2d<float> lut, float t) {
+    constexpr sampler ring(filter::linear, address::repeat, coord::normalized);
+    // Texel i holds the stop at i/256; sample at its centre.
+    return lut.sample(ring, float2(fract(t) + 0.5 / 256.0, 0.5)).rgb;
 }
 
 /// Position around the rim as a fraction of the perimeter, clockwise from the top-left corner.
@@ -94,7 +124,8 @@ static float streak(float pos, float head, float len) {
     return tail * nose;
 }
 
-fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
+fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffer(0)]],
+                              texture2d<float> lut [[texture(0)]]) {
     float2 px = u.origin + in.uv * u.stripSize;
     float2 c = u.size * 0.5;
 
@@ -109,14 +140,14 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
     }
     if (d < 0.0) { return float4(0.0); }
 
-    // Beats brighten the tube rather than pushing it into the screen; it only swells a touch.
-    float th = max(u.thickness * (1.0 + 0.12 * u.pulse + 0.05 * u.level), 1.0);
+    // Beats swell the border outward and trigger a travelling pulse wave along the rim.
+    float th = max(u.thickness * (1.0 + 0.32 * u.pulse + 0.07 * u.level + 0.14 * u.drop), 1.0);
     if (d > th * 1.35) { return float4(0.0); }   // the strips are sized to this reach
 
     float pos = rimPosition(px, u.size, th * 0.6);
 
-    // Base band: the album palette spread around the rim, slowly rotating.
-    float3 col = paletteAt(u, pos + u.phase);
+    // Base band: the palette ring around the rim, slowly rotating.
+    float3 col = paletteAt(lut, pos + u.phase);
 
     // Travelling lights: comets (2, 3 or 4 by quality), each carrying one of the palette's colours,
     // chasing each other around the screen.
@@ -128,17 +159,17 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
         float head = fract(u.travel + float(k) / float(count));
         float s = streak(pos, head, 0.11);
         lights += s;
-        lightCol += paletteAt(u, float(k) / float(count) + 0.17) * s;
+        if (u.proportionalAlbumColor < 0.5) {
+            lightCol += paletteAt(lut, float(k) / float(count) + 0.17) * s;
+        }
     }
     lightCol /= max(lights, 1e-4);
     float lw = clamp(lights, 0.0, 1.0) * u.streaks;
     float spark = u.accent * lw;          // snares and claps make the travelling lights flare
-    col = mix(col, lightCol, lw * 0.85);
-
-    // Neon colour: full brightness and strongly saturated, so even pale covers glow vividly.
-    col = col / max(max(col.r, max(col.g, col.b)), 1e-3);
-    float luma = dot(col, float3(0.299, 0.587, 0.114));
-    col = clamp(mix(float3(luma), col, 1.7), 0.0, 1.0);
+    // Blend the comet into the band perceptually (an sRGB blend of two hues goes muddy).
+    if (u.proportionalAlbumColor < 0.5 && lw * 0.85 > 0.002) {
+        col = fromOklab(mix(oklab(col), oklab(lightCol), lw * 0.85));
+    }
 
     // Equalizer edges: bass at the bottom centre, rising through the mids up both sides to the
     // highs at the top centre (around the notch). Each stretch of rim glows with its own band.
@@ -163,28 +194,29 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
     float haze = exp(-d / (th * 0.42)) * (1.0 - smoothstep(0.9, 1.3, d / th));
     float bloom = q >= 1 ? exp(-d / (th * 0.7)) * (q == 2 ? 0.16 : 0.12) * (1.0 - smoothstep(0.85, 1.3, d / th)) : 0.0;
 
-    // Low resting level so the music has all the room: kicks flash the whole tube, the bass swells
-    // it, accents flare the travelling lights and a drop sets everything off at once.
-    // The extras get a soft knee, so a single kick lands hard but everything at once still keeps the
-    // tube distinct from its glow instead of flattening into an opaque band.
-    float extra = 0.7 * lw + 1.1 * u.pulse + 0.45 * u.level + 0.6 * spark + 0.8 * u.drop;
-    float drive = 0.45 + 2.0 * tanh(extra / 2.0);
-    float g = ((tube * 1.1 * flow + near_ * 0.75 * (0.8 + 0.2 * flow)) * eqGain + haze * 0.32 + bloom) * u.intensity * drive;
+    // Low resting drive preserves rich color headroom so kicks, snares and drops hit unmistakably.
+    float beatWave = 1.0 + 0.28 * u.pulse * (0.55 + 0.45 * cos((pos - u.travel) * 4.0 * M_PI_F));
+    float extra = 0.55 * lw + 1.45 * u.pulse + 0.35 * u.level + 0.85 * spark + 1.1 * u.drop;
+    float drive = 0.28 + 1.85 * tanh(extra * 0.58);
+    float g = ((tube * 1.05 * flow * beatWave + near_ * 0.78 * (0.78 + 0.22 * flow) * beatWave) * eqGain + haze * 0.30 + bloom) * u.intensity * drive;
 
-    // Soft saturation that tops out just short of opaque: fuller as it brightens, always the colour,
-    // never a flat white sheet.
-    float a = 0.95 * (1.0 - exp(-g * 2.4));
-    float3 rgb = col * 0.95 * (1.0 - exp(-g * 2.2));
+    // Chromatic saturation curve: rich saturated Display P3 color instead of milky white buildup.
+    float a = 0.96 * (1.0 - exp(-g * 1.75));
+    float gain = 0.95 * (1.0 - exp(-g * 1.62));
+    float3 rgb = col * gain;
 
     if (u.linearOut > 0.5) {
-        rgb = toLinear(clamp(rgb, 0.0, 1.0));
-        // Extra headroom goes to the tube itself, like a real neon light.
-        float boost = 1.0 + (min(u.edr, 2.2) - 1.0) * clamp(tube * (0.7 + 0.3 * u.pulse) + (u.pulse * 0.3 + lw * 0.3) * near_, 0.0, 1.0);
-        rgb *= boost;
+        float linGain = toLinear(float3(gain)).r;
+        // Extra headroom goes directly to chromatic emission, preserving hue without bleaching to white.
+        float boost = 1.0 + (min(u.edr, 2.2) - 1.0) * clamp(tube * (0.65 + 0.35 * u.pulse) + (u.pulse * 0.35 + lw * 0.3) * near_, 0.0, 1.0);
+        rgb = toLinear(clamp(col, 0.0, 1.0)) * linGain * boost;
     } else if (q < 2) {
-        // Dither the 8-bit output so the long falloff doesn't band (Extreme renders 16-bit colour).
-        float n0 = (hash(px + fract(u.clock)) - 0.5) / 255.0;
-        rgb = clamp(rgb + n0, 0.0, a);
+        // 8-bit output: triangular dither of ±1 step on colour and alpha alike, so neither the long
+        // falloff nor its transparency bands (Extreme renders 16-bit colour and needs none).
+        float2 r = hash2(uint2(px) + uint2(uint(u.frameIndex) * 7919u, uint(u.frameIndex) * 104729u));
+        float n = (r.x + r.y - 1.0) / 255.0;
+        a = clamp(a + n, 0.0, 1.0);
+        rgb = clamp(rgb + n, 0.0, a);
     }
     return float4(rgb, a);
 }

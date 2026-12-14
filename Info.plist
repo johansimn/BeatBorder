@@ -19,16 +19,18 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>1.2</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>3</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Rimshot reads what Spotify is playing (song, artist, album art) and lets you play, pause and skip from the menu bar.</string>
+	<string>Rimshot reads what Spotify or Apple Music is playing (song, artist, album art) and lets you play, pause and skip from the menu bar.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Rimshot listens to Spotify's audio output to pulse the screen glow on the beat. Audio is analysed live and never recorded or stored.</string>
+	<string>Rimshot listens to Spotify's and Apple Music's audio output to pulse the screen glow on the beat. Audio is analysed live and never recorded or stored.</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.music</string>
 </dict>
 </plist>
