@@ -1,0 +1,382 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Linq;
+using System.Numerics;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace Rimshot;
+
+/// The tray icon and its menu, and the wiring between the music, the audio and the light. Clicking
+/// the icon turns the light on or off; right-clicking opens the menu, which is rebuilt each time.
+sealed class TrayApp : ApplicationContext
+{
+    readonly Control ui = new();
+    readonly NotifyIcon icon = new();
+    readonly ContextMenuStrip menu = new();
+    readonly LightEngine engine = new();
+    readonly OverlayRenderer renderer;
+    readonly AudioCapture audio = new();
+    readonly NowPlayingMonitor player;
+    readonly Icon iconOn = MakeIcon(true), iconOff = MakeIcon(false);
+    readonly RegisteredWaitHandle turnOnWait;
+    string? lastTrackKey;
+
+    public TrayApp(EventWaitHandle turnOn)
+    {
+        ui.CreateControl();
+        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        player = new NowPlayingMonitor(context);
+        renderer = new OverlayRenderer(engine);
+
+        // Opening Rimshot always means "light on".
+        if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
+
+        icon.Text = "Rimshot";
+        icon.ContextMenuStrip = menu;
+        icon.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) Toggle(); };
+        menu.Opening += (_, e) => { Rebuild(); e.Cancel = false; };
+        UpdateIcon();
+        icon.Visible = true;
+
+        Settings.Changed += () => ui.BeginInvoke(SettingsChanged);
+        player.Changed += PlayerChanged;
+        player.Seeked += () => audio.Detector.ResetPhase();
+        BeatState.SoundDidStart += () =>
+        {
+            engine.StayAwake(Clock.Now + 0.035 + Settings.Current.SyncOffset / 1000 + 0.5);
+            renderer.Wake();
+        };
+        SystemEvents.DisplaySettingsChanged += (_, _) => renderer.RequestLayout();
+        turnOnWait = ThreadPool.RegisterWaitForSingleObject(turnOn, (_, _) => ui.BeginInvoke(() =>
+        {
+            if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
+            icon.ShowBalloonTip(3000, "Rimshot is running", "Click the tray icon to turn the light on or off. Right-click it for options.", ToolTipIcon.None);
+        }), null, -1, false);
+
+        SettingsChanged();
+        renderer.Start();
+        _ = player.StartAsync();
+
+        if (!Settings.Current.WelcomeShown)
+        {
+            Settings.Update(s => s.WelcomeShown = true);
+            icon.ShowBalloonTip(8000, "Rimshot is on",
+                "Play something in Spotify or Apple Music. Click the Rimshot icon in the tray to turn the light on or off, right-click it for options. " +
+                "(If you can't see it, it may be under the ^ arrow next to the clock.)", ToolTipIcon.None);
+        }
+    }
+
+    void Toggle() => Settings.Update(s => s.Enabled = !s.Enabled);
+
+    void SettingsChanged()
+    {
+        UpdateIcon();
+        UpdatePalette();
+        var s = Settings.Current;
+        audio.SetHop(s.Quality.AnalysisHop());
+        audio.SetSyncOffset(s.SyncOffset);
+        UpdateAudio();
+        player.Refresh();
+        renderer.Wake();
+        if (lastDisplays != s.Displays) { lastDisplays = s.Displays; renderer.RequestLayout(); }
+    }
+    DisplayScope? lastDisplays;
+
+    void PlayerChanged()
+    {
+        UpdatePalette();
+        var key = player.Track?.Key;
+        if (key != lastTrackKey)
+        {
+            lastTrackKey = key;
+            audio.Detector.ResetTempo();
+        }
+        UpdateAudio();
+        renderer.Wake();
+    }
+
+    void UpdateAudio()
+    {
+        var s = Settings.Current;
+        bool active = s.Enabled && s.Mode == AnimationMode.MusicSync;
+        var t = player.Track;
+        audio.SetTarget(t?.App ?? player.SessionApp, t?.IsPlaying ?? false, active);
+    }
+
+    void UpdatePalette()
+    {
+        var s = Settings.Current;
+        switch (s.ColorSource)
+        {
+            case ColorSource.Album:
+                var album = s.ColorStyle == ColorStyle.Vibrant ? player.AlbumVibrant : player.AlbumTrueMatch;
+                if (album.Count == 0) engine.SetPalette(Palette.Blendable(LightEngine.FallbackPalette, s.ColorStyle));
+                else engine.SetAlbumPalette(album);
+                break;
+            case ColorSource.Custom:
+                var cols = new[] { Settings.CustomAColor, Settings.CustomBColor }.Select(c => Palette.Glowing(c, s.ColorStyle));
+                engine.SetPalette(Palette.Blendable(cols, s.ColorStyle));
+                break;
+            default:
+                engine.SetPalette(Palette.Blendable(s.ColorSource.Preset() ?? LightEngine.FallbackPalette, s.ColorStyle));
+                break;
+        }
+    }
+
+    void UpdateIcon()
+    {
+        bool on = Settings.Current.Enabled;
+        icon.Icon = on ? iconOn : iconOff;
+        icon.Text = on ? "Rimshot is on — click to turn off" : "Rimshot is off — click to turn on";
+    }
+
+    // MARK: Menu
+
+    void Rebuild()
+    {
+        menu.Items.Clear();
+        var s = Settings.Current;
+
+        var t = player.Track;
+        if (t != null)
+        {
+            var now = new ToolStripMenuItem($"{t.Title}\n{t.Artist}") { Enabled = false };
+            if (player.Artwork != null) now.Image = Thumbnail(player.Artwork, 32);
+            menu.Items.Add(now);
+            menu.Items.Add(Item("⏮  Previous", () => player.Previous()));
+            menu.Items.Add(Item(t.IsPlaying ? "⏸  Pause" : "▶  Play", () => player.PlayPause()));
+            menu.Items.Add(Item("⏭  Next", () => player.Next()));
+        }
+        else
+        {
+            menu.Items.Add(new ToolStripMenuItem(player.SessionApp is MusicApp a
+                ? $"{a.Name()} isn't playing anything" : "Open Spotify or Apple Music to sync with music") { Enabled = false });
+        }
+        menu.Items.Add(new ToolStripSeparator());
+
+        menu.Items.Add(Check("Light On", s.Enabled, Toggle));
+
+        var anim = Sub("Animation");
+        foreach (var m in Enum.GetValues<AnimationMode>())
+            anim.DropDownItems.Add(Check($"{m.Title()} — {m.Subtitle()}", s.Mode == m, () => Settings.Update(x => x.Mode = m)));
+        menu.Items.Add(anim);
+
+        var colors = Sub("Colors");
+        foreach (var style in Enum.GetValues<ColorStyle>())
+            colors.DropDownItems.Add(Check(style.Title(), s.ColorStyle == style, () => Settings.Update(x => x.ColorStyle = style)));
+        colors.DropDownItems.Add(new ToolStripSeparator());
+        foreach (var c in Enum.GetValues<ColorSource>())
+        {
+            var swatch = c switch
+            {
+                ColorSource.Album => (player.AlbumVibrant.Count > 0 ? player.AlbumVibrant.Select(r => r.Lab.Srgb).ToArray() : LightEngine.FallbackPalette),
+                ColorSource.Custom => new[] { Settings.CustomAColor, Settings.CustomBColor },
+                _ => c.Preset() ?? LightEngine.FallbackPalette,
+            };
+            var it = Check(c.Title(), s.ColorSource == c, () => Settings.Update(x => x.ColorSource = c));
+            it.Image = Swatch(swatch);
+            colors.DropDownItems.Add(it);
+            if (c == ColorSource.Album || c == ColorSource.Custom) colors.DropDownItems.Add(new ToolStripSeparator());
+        }
+        colors.DropDownItems.Add(Item("Pick Gradient Start Color…", () => PickColor(0)));
+        colors.DropDownItems.Add(Item("Pick Gradient End Color…", () => PickColor(1)));
+        menu.Items.Add(colors);
+
+        var glow = Sub("Glow");
+        foreach (var (name, v) in new[] { ("Soft", 0.45), ("Medium", 0.85), ("Bright", 1.15), ("Brightest", 1.5) })
+            glow.DropDownItems.Add(Check(name, Math.Abs(s.Intensity - v) < 0.01, () => Settings.Update(x => x.Intensity = v)));
+        menu.Items.Add(glow);
+
+        var width = Sub("Width");
+        foreach (var (name, v) in new[] { ("Thin", 30.0), ("Medium", 60.0), ("Wide", 120.0), ("Very Wide", 240.0) })
+            width.DropDownItems.Add(Check(name, Math.Abs(s.Thickness - v) < 0.5, () => Settings.Update(x => x.Thickness = v)));
+        menu.Items.Add(width);
+
+        var punch = Sub("Beat Punch");
+        foreach (var (name, v) in new[] { ("Off (no flashes)", 0.0), ("Soft", 0.3), ("Medium", 0.6), ("Hard", 1.0) })
+            punch.DropDownItems.Add(Check(name, Math.Abs(s.Sensitivity - v) < 0.01, () => Settings.Update(x => x.Sensitivity = v)));
+        menu.Items.Add(punch);
+
+        var delay = Sub("Beat Delay");
+        foreach (var v in new[] { -50.0, 0, 50, 100, 150, 200, 250, 300 })
+        {
+            string name = v == 0 ? "None" : (v > 0 ? "+" : "−") + $"{Math.Abs(v):0} ms";
+            if (v == 200) name += " (Bluetooth headphones)";
+            delay.DropDownItems.Add(Check(name, Math.Abs(s.SyncOffset - v) < 0.5, () => Settings.Update(x => x.SyncOffset = v)));
+        }
+        menu.Items.Add(delay);
+
+        var more = Sub("More");
+        var quality = Sub("Quality");
+        foreach (var q in Enum.GetValues<Quality>())
+            quality.DropDownItems.Add(Check(q.Title(), s.Quality == q, () => Settings.Update(x => x.Quality = q)));
+        more.DropDownItems.Add(quality);
+        var source = Sub("Music Source");
+        foreach (var m in Enum.GetValues<MusicSource>())
+            source.DropDownItems.Add(Check(m.Title(), s.MusicSource == m, () => Settings.Update(x => x.MusicSource = m)));
+        more.DropDownItems.Add(source);
+        var displays = Sub("Displays");
+        displays.DropDownItems.Add(Check("All Displays", s.Displays == DisplayScope.All, () => Settings.Update(x => x.Displays = DisplayScope.All)));
+        displays.DropDownItems.Add(Check("Main Display Only", s.Displays == DisplayScope.Main, () => Settings.Update(x => x.Displays = DisplayScope.Main)));
+        more.DropDownItems.Add(displays);
+        more.DropDownItems.Add(Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights)));
+        more.DropDownItems.Add(Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer)));
+        more.DropDownItems.Add(Check("Reduce Flashing", s.ReduceFlashing, () => Settings.Update(x => x.ReduceFlashing = !x.ReduceFlashing)));
+        more.DropDownItems.Add(Check("Hide from Screenshots", s.HideFromCapture, () => Settings.Update(x => x.HideFromCapture = !x.HideFromCapture)));
+        more.DropDownItems.Add(new ToolStripSeparator());
+        more.DropDownItems.Add(Check("Start with Windows", StartsWithWindows, ToggleStartWithWindows));
+        more.DropDownItems.Add(Item("Open Log Folder", () => Process.Start(new ProcessStartInfo(Settings.Folder) { UseShellExecute = true })));
+        menu.Items.Add(more);
+
+        menu.Items.Add(new ToolStripSeparator());
+        string status = s.Mode != AnimationMode.MusicSync ? "Beat Sync: off (choose Music Sync)"
+            : !s.Enabled ? "Beat Sync: off" : audio.Status;
+        menu.Items.Add(new ToolStripMenuItem(status) { Enabled = false });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("Quit Rimshot", Quit));
+    }
+
+    static ToolStripMenuItem Item(string text, Action run)
+    {
+        var it = new ToolStripMenuItem(text);
+        it.Click += (_, _) => run();
+        return it;
+    }
+
+    static ToolStripMenuItem Check(string text, bool on, Action run)
+    {
+        var it = Item(text, run);
+        it.Checked = on;
+        return it;
+    }
+
+    static ToolStripMenuItem Sub(string text) => new(text);
+
+    void PickColor(int slot)
+    {
+        var s = Settings.Current;
+        var current = slot == 0 ? Settings.CustomAColor : Settings.CustomBColor;
+        using var dialog = new ColorDialog
+        {
+            FullOpen = true,
+            Color = Color.FromArgb((int)(current.X * 255), (int)(current.Y * 255), (int)(current.Z * 255)),
+        };
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+        var c = dialog.Color;
+        string hex = ColorMath.ToHex(new Vector3(c.R / 255f, c.G / 255f, c.B / 255f));
+        Settings.Update(x =>
+        {
+            x.ColorSource = ColorSource.Custom;
+            if (slot == 0) x.CustomA = hex; else x.CustomB = hex;
+        });
+    }
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    static bool StartsWithWindows
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue("Rimshot") is string;
+        }
+    }
+
+    static void ToggleStartWithWindows()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
+        if (key.GetValue("Rimshot") is string) key.DeleteValue("Rimshot", false);
+        else if (Environment.ProcessPath is string path) key.SetValue("Rimshot", $"\"{path}\"");
+    }
+
+    void Quit()
+    {
+        icon.Visible = false;
+        renderer.Dispose();
+        audio.Dispose();
+        player.Dispose();
+        turnOnWait.Unregister(null);
+        ExitThread();
+    }
+
+    // MARK: Images
+
+    static Image Thumbnail(Bitmap art, int size)
+    {
+        var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(art, 0, 0, size, size);
+        return bmp;
+    }
+
+    static Image? Swatch(Vector3[] colors)
+    {
+        if (colors.Length == 0) return null;
+        var bmp = new Bitmap(26, 12, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = RoundedRect(new RectangleF(0.5f, 0.5f, 25, 11), 5.5f);
+        static Color C(Vector3 v) => Color.FromArgb((int)(Math.Clamp(v.X, 0, 1) * 255), (int)(Math.Clamp(v.Y, 0, 1) * 255), (int)(Math.Clamp(v.Z, 0, 1) * 255));
+        using var brush = new LinearGradientBrush(new PointF(0, 0), new PointF(26, 0), C(colors[0]), C(colors[^1]));
+        if (colors.Length > 2)
+        {
+            brush.InterpolationColors = new ColorBlend
+            {
+                Colors = colors.Select(C).ToArray(),
+                Positions = Enumerable.Range(0, colors.Length).Select(i => (float)i / (colors.Length - 1)).ToArray(),
+            };
+        }
+        g.FillPath(brush, path);
+        using var pen = new Pen(Color.FromArgb(40, 0, 0, 0), 1);
+        g.DrawPath(pen, path);
+        return bmp;
+    }
+
+    static GraphicsPath RoundedRect(RectangleF r, float radius)
+    {
+        float d = radius * 2;
+        var p = new GraphicsPath();
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    /// The tray icon: a screen outline that glows in Rimshot's colours when the light is on.
+    static Icon MakeIcon(bool on)
+    {
+        const int size = 32;
+        using var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using var path = RoundedRect(new RectangleF(4, 7, 24, 18), 4);
+            if (on)
+            {
+                using var glow = new Pen(Color.FromArgb(110, 0x7F, 0x5A, 0xF0), 6);
+                g.DrawPath(glow, path);
+                using var brush = new LinearGradientBrush(new PointF(0, 0), new PointF(size, size), Color.FromArgb(0x2C, 0xB1, 0xFF), Color.FromArgb(0xFF, 0x6A, 0xD5));
+                using var pen = new Pen(brush, 3);
+                g.DrawPath(pen, path);
+            }
+            else
+            {
+                using var pen = new Pen(Color.FromArgb(220, 150, 150, 150), 2.5f);
+                g.DrawPath(pen, path);
+            }
+        }
+        IntPtr h = bmp.GetHicon();
+        var icon = (Icon)Icon.FromHandle(h).Clone();
+        Native.DestroyIcon(h);
+        return icon;
+    }
+}
