@@ -5,6 +5,22 @@ you're playing in Spotify or Apple Music, and it moves with the music: kicks fla
 it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up
 around the notch).
 
+![Rimshot neon rim light wrapping the MacBook notch with the Liquid Glass Mini Player](docs/media/rimshot-hero.png)
+
+## Video Demo (turn sound on)
+
+**Hero Walkthrough — Music Sync, OKLab Album Crossfades, Equalizer Edges & Windows 11 Preview** ([full 1080p MP4](../../releases/download/v1.2/Rimshot-Hero-Demo.mp4))
+
+https://github.com/user-attachments/assets/42e80fc1-4f7b-483a-b0de-041f8051a858
+
+![Rimshot live animated preview showing Music Sync and OKLab color crossfade](docs/media/rimshot-hero-demo.gif)
+
+**Animation Modes & 24-Band Rim Equalizer (Music Sync vs Flow vs Calm vs Equalizer Edges)** ([full 1080p MP4](../../releases/download/v1.2/Rimshot-Modes-and-Equalizer.mp4))
+
+https://github.com/user-attachments/assets/6e1d11bd-a233-428a-b0de-041f8051a858
+
+![Rimshot animation modes and 24-band equalizer comparison](docs/media/rimshot-modes.gif)
+
 ## Download
 
 Grab **Rimshot.zip** from the [latest release](../../releases/latest).
@@ -36,6 +52,8 @@ from Windows' media controls, and the beat from a capture of Spotify's or Apple 
 The Windows version is new and hasn't been tested on many PCs yet. If something's off, the log is
 under right-click → More → Open Log Folder.
 
+![Rimshot Windows 10 and 11 preview showing layered rim glow and system tray menu](docs/media/rimshot-windows-preview.png)
+
 ## Using it
 
 - **Click** the screen icon in the menu bar to turn the light on or off. Off really is off: nothing
@@ -45,6 +63,8 @@ under right-click → More → Open Log Folder.
   beat delay, quality, moving lights, equalizer edges, displays, HDR, mini player, launch at login
   and Reduce Flashing. It works with the keyboard and VoiceOver.
 - Keep it in the Dock (right-click → Options → Keep in Dock) and click the Dock icon to toggle too.
+
+![Rimshot macOS UI: Welcome window, Settings window, Menu bar, and Liquid Glass Mini Player](docs/media/rimshot-mac-ui.png)
 
 **Music source.** Automatic follows whichever app is playing (the one that started last if both
 are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, Rimshot asks to read
@@ -77,6 +97,8 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
 
 ## How it works
 
+![Rimshot audio-to-photons pipeline diagram](docs/media/rimshot-how-it-works.png)
+
 - **Audio**: a private Core Audio process tap on Spotify and Apple Music only (macOS 26), analysed in
   memory with an FFT. Capture runs only while one of them is actually playing. Kicks come from
   spectral flux in the 40–150 Hz band against an adaptive threshold. A kick only counts when the kick
@@ -100,6 +122,13 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
   crossfade the whole rim in OKLab, without a jump when the palettes have different lengths.
 - **Drawing**: a Metal shader that only touches strips along the screen edges and around the notch,
   with the frame rate dropped whenever nothing needs to move.
+
+### Perceptual OKLab Album Color Matching
+
+Rimshot extracts wide-gamut Display P3 clusters in OKLab rather than forcing raw hue histograms into
+blown-out neons — keeping deep blues deep, golds warm, and multi-color covers cleanly balanced:
+
+![Comparison of old hue histogram extraction versus new perceptual OKLab album color clustering across 14 album covers](docs/media/rimshot-palette-comparison.png)
 
 ## Build from source
 
