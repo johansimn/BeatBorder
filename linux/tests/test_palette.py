@@ -36,6 +36,34 @@ class PaletteTests(unittest.TestCase):
         self.assertAlmostEqual(sum(r.share for r in regions), 1.0, places=5)
         self.assertEqual(regions, sorted(regions, key=lambda r: r.share, reverse=True))
 
+    def test_true_neutrals_preserve_pure_white_and_black(self):
+        regions = [
+            palette.Region(OKLab(0.99, 0.0, 0.0), 0.30, True),
+            palette.Region(OKLab(0.01, 0.0, 0.0), 0.25, False),
+            palette.Region(OKLab.from_srgb((0.55, 0.20, 0.30)), 0.45, False),
+        ]
+        out = palette.lights(regions, "trueNeutrals")
+        whites = [r for r in out if r.lab.L >= 0.99 and r.lab.chroma <= 1e-5]
+        blacks = [r for r in out if r.lab.L <= 0.01 and r.lab.chroma <= 1e-5]
+        self.assertEqual(len(whites), 1)
+        self.assertEqual(len(blacks), 1)
+        self.assertTrue(whites[0].is_white)
+        self.assertEqual(to_hex(whites[0].lab.srgb), "#FFFFFF")
+        self.assertEqual(to_hex(blacks[0].lab.srgb), "#000000")
+        self.assertAlmostEqual(sum(r.share for r in out), 1.0, places=5)
+        tm = palette.lights(regions, "trueMatch")
+        colored = max(out, key=lambda r: r.share)
+        tm_colored = max(tm, key=lambda r: r.share)
+        self.assertLess(hue_gap(colored.lab.hue, tm_colored.lab.hue), 1e-4)
+
+    def test_true_neutrals_monochrome_white_and_black_exact(self):
+        white = palette.lights(palette.analyse_pixels(16, 16, blocks(16, 16, (255, 255, 255), [])), "trueNeutrals")
+        self.assertEqual([to_hex(r.lab.srgb) for r in white], ["#FFFFFF"])
+        both = palette.lights(palette.analyse_pixels(
+            16, 16, blocks(16, 16, (255, 255, 255), [(8, 0, 16, 16, (0, 0, 0))])), "trueNeutrals")
+        self.assertEqual(sorted(to_hex(r.lab.srgb) for r in both), ["#000000", "#FFFFFF"])
+        self.assertTrue(all(r.lab.chroma <= 1e-5 for r in both))
+
     def test_true_match_monochrome_slate(self):
         regions = palette.analyse_pixels(16, 16, self.white)
         out = palette.lights(regions, "trueMatch")
@@ -105,6 +133,16 @@ class PaletteTests(unittest.TestCase):
         plain = [hex_rgb(0xFF0000), hex_rgb(0xFFFF00)]
         self.assertEqual(len(palette.blendable(plain, "trueMatch")), 2)
 
+    def test_true_white_and_black_presets_and_helpers(self):
+        self.assertEqual([to_hex(c) for c in palette.blendable([hex_rgb(0xFFFFFF), hex_rgb(0x000000)], "trueMatch")],
+                         ["#FFFFFF", "#000000"])
+        for style in ("trueMatch", "vibrant", "trueNeutrals"):
+            self.assertEqual([to_hex(c) for c in palette.blendable(
+                [hex_rgb(0xFFFFFF), hex_rgb(0x000000), hex_rgb(0xFF0000)], style)][:2],
+                ["#FFFFFF", "#000000"])
+            self.assertEqual(to_hex(palette.glowing(hex_rgb(0xFFFFFF), style)), "#FFFFFF")
+            self.assertEqual(to_hex(palette.glowing(hex_rgb(0x000000), style)), "#000000")
+
     def test_glowing_lifts_dark_colours_without_changing_hue(self):
         dark = (0.05, 0.03, 0.08)
         for style, min_l in (("trueMatch", 0.26), ("vibrant", 0.36)):
@@ -117,8 +155,11 @@ class PaletteTests(unittest.TestCase):
     def test_deterministic(self):
         a = palette.extract_both_pixels(24, 24, self.navy)
         b = palette.extract_both_pixels(24, 24, self.navy)
+        self.assertEqual(len(a), 3)
         self.assertEqual([(r.lab, r.share, r.is_white) for r in a[0]],
                          [(r.lab, r.share, r.is_white) for r in b[0]])
+        self.assertEqual([(r.lab, r.share, r.is_white) for r in a[2]],
+                         [(r.lab, r.share, r.is_white) for r in b[2]])
 
     def test_fallback_palette_hex(self):
         self.assertEqual([to_hex(c) for c in palette.fallback_palette()],

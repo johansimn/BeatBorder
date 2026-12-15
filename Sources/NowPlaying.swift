@@ -72,12 +72,19 @@ final class NowPlayingMonitor {
 
     private(set) var track: TrackInfo?
     private(set) var artwork: NSImage?
-    private var palettes: (trueMatch: [Palette.Region], vibrant: [Palette.Region]) = ([], [])
+    private var palettes: (trueMatch: [Palette.Region], vibrant: [Palette.Region], trueNeutrals: [Palette.Region]) = ([], [], [])
     var albumPalette: [Palette.Region] {
-        Settings.shared.colorStyle == .vibrant ? palettes.vibrant : palettes.trueMatch
+        switch Settings.shared.colorStyle {
+        case .trueMatch: return palettes.trueMatch
+        case .vibrant: return palettes.vibrant
+        case .trueNeutrals: return palettes.trueNeutrals
+        }
     }
     var displayPalette: [Palette.Region] {
-        Palette.accentPalette(for: albumPalette, enabled: Settings.shared.whiteCoverAccents)
+        if Settings.shared.colorStyle == .trueMatch {
+            return Palette.accentPalette(for: albumPalette, enabled: Settings.shared.whiteCoverAccents)
+        }
+        return albumPalette
     }
     var palette: [NSColor] { displayPalette.map(\.color) }
     /// The app whose music drives the light right now.
@@ -287,7 +294,7 @@ final class NowPlayingMonitor {
             artworkTask?.cancel()
             loadedArtworkKey = nil
             artwork = nil
-            palettes = ([], [])
+            palettes = ([], [], [])
         }
         post()
     }
@@ -299,7 +306,12 @@ final class NowPlayingMonitor {
         let finish: @Sendable (Data?) -> Void = { [weak self] data in
             guard let data, let image = NSImage(data: data) else { return }
             let both = Palette.extractBoth(from: image)
-            let active = Settings.shared.colorStyle == .vibrant ? both.vibrant : both.trueMatch
+            let active: [Palette.Region]
+            switch Settings.shared.colorStyle {
+            case .trueMatch: active = both.trueMatch
+            case .vibrant: active = both.vibrant
+            case .trueNeutrals: active = both.trueNeutrals
+            }
             let shares = active.map { String(format: "%.0f%%", $0.share * 100) }.joined(separator: " ")
             log.notice("Album palette shares: \(shares, privacy: .public)")
             DispatchQueue.main.async {

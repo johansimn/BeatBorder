@@ -3,7 +3,8 @@ windows/src/Palette.cs.
 
 The input is a flat RGB byte buffer (the caller decodes/resizes artwork with whatever image
 loader is available). The output regions are in sRGB OKLab; True Match stays faithful to the
-cover, Vibrant boosts chroma, and Lumn uses the exact two selected colours in a 60/40 ring.
+cover, Vibrant boosts chroma, True Whites & Blacks keeps pure white/black exact, and Lumn uses
+the exact two selected colours in a 60/40 ring.
 """
 
 from __future__ import annotations
@@ -187,6 +188,59 @@ def _shape_true_match(picked: List[Region], chromatic_share: float,
     return out
 
 
+def _shape_true_neutrals(picked: List[Region], chromatic_share: float,
+                         dominant_chromatic: Optional[Region]) -> List[Region]:
+    """Faithful album colours, with near-white and near-black snapped to exact white/black."""
+    working = [Region(r.lab, r.share, r.is_white) for r in picked]
+    if chromatic_share >= 0.04:
+        neutral_share = 1.0 - chromatic_share
+        if neutral_share > 0.25:
+            neutral_scale = 0.20 / neutral_share
+            color_scale = 0.80 / chromatic_share
+            for r in working:
+                r.share *= neutral_scale if r.lab.chroma < 0.035 else color_scale
+    total = max(sum(r.share for r in working), 1e-6)
+    working = sort_around_hue_wheel(working)
+
+    out: List[Region] = []
+    for region in working:
+        share = region.share / total
+        c = region.lab
+        is_white = c.L >= 0.80 and c.chroma < 0.045
+        if c.L >= 0.92 and c.chroma <= 0.03:
+            out.append(Region(OKLab(1.0, 0.0, 0.0), share, True))
+            continue
+        if c.L <= 0.08 and c.chroma <= 0.03:
+            out.append(Region(OKLab(0.0, 0.0, 0.0), share, False))
+            continue
+        if c.chroma < 0.035:
+            if dominant_chromatic is not None and chromatic_share >= 0.04:
+                h = dominant_chromatic.lab.hue
+                if c.L < 0.35:
+                    L = max(0.22, min(0.34, 0.18 + c.L * 0.42))
+                    C = min(OKLab.max_chroma(L, h), max(c.chroma, 0.045))
+                    color = OKLab.lch(L, C, h).gamut_mapped()
+                else:
+                    L = min(0.52, max(0.32, c.L * 0.56))
+                    C = min(OKLab.max_chroma(L, h), max(c.chroma, 0.055))
+                    color = OKLab.lch(L, C, h).gamut_mapped()
+            else:
+                L = max(0.26, min(0.56, 0.22 + c.L * 0.38))
+                color = OKLab.lch(L, max(c.chroma, 0.035), 4.25).gamut_mapped()
+        else:
+            h = c.hue
+            L = c.L
+            if L < 0.30:
+                L = 0.24 + (L / 0.30) * 0.10
+            if L > 0.78:
+                L = 0.78 - (L - 0.78) * 0.40
+            room = OKLab.max_chroma(L, h)
+            C = min(room, max(c.chroma * 1.12, c.chroma))
+            color = OKLab.lch(L, C, h).gamut_mapped()
+        out.append(Region(color, share, is_white))
+    return out
+
+
 def _shape_vibrant(picked: List[Region], chromatic: List[Region],
                    chromatic_share: float) -> List[Region]:
     if chromatic_share >= 0.025 and chromatic:
@@ -278,6 +332,8 @@ def lights(regions: List[Region], style: str = "vibrant") -> List[Region]:
     dominant = max(chromatic, key=lambda r: r.share) if chromatic else None
     if style == "vibrant":
         return _shape_vibrant(picked, chromatic, chromatic_share)
+    if style == "trueNeutrals":
+        return _shape_true_neutrals(picked, chromatic_share, dominant)
     return _shape_true_match(picked, chromatic_share, dominant)
 
 
@@ -364,6 +420,12 @@ def blendable(colours: Iterable[RGB], style: str = "trueMatch") -> List[RGB]:
     labs: List[OKLab] = []
     for c in colours:
         lab = OKLab.from_srgb(c)
+        if lab.L >= 0.97 and lab.chroma <= 0.012:
+            labs.append(OKLab(1.0, 0.0, 0.0))
+            continue
+        if lab.L <= 0.03 and lab.chroma <= 0.012:
+            labs.append(OKLab(0.0, 0.0, 0.0))
+            continue
         if style != "vibrant":
             labs.append(lab.gamut_mapped())
             continue
@@ -389,8 +451,12 @@ def blendable(colours: Iterable[RGB], style: str = "trueMatch") -> List[RGB]:
 
 
 def glowing(colour: RGB, style: str = "trueMatch") -> RGB:
-    """A user-picked colour lifted just enough to read as light."""
+    """A user-picked colour lifted just enough to read as light. Pure white/black stay exact."""
     c = OKLab.from_srgb(colour)
+    if c.L >= 0.97 and c.chroma <= 0.012:
+        return (1.0, 1.0, 1.0)
+    if c.L <= 0.03 and c.chroma <= 0.012:
+        return (0.0, 0.0, 0.0)
     min_l = 0.36 if style == "vibrant" else 0.26
     if c.L >= min_l and style == "trueMatch":
         return c.gamut_mapped().srgb
@@ -406,6 +472,8 @@ def fallback_palette() -> List[RGB]:
     return [hex_rgb(0x7F5AF0), hex_rgb(0x2CB1FF), hex_rgb(0xFF6AD5)]
 
 
-def extract_both_pixels(width: int, height: int, rgb: Sequence[int]) -> Tuple[List[Region], List[Region]]:
+def extract_both_pixels(width: int, height: int, rgb: Sequence[int]) -> Tuple[List[Region], List[Region], List[Region]]:
     analysed = analyse_pixels(width, height, rgb)
-    return (lights(analysed, "trueMatch"), lights(analysed, "vibrant"))
+    return (lights(analysed, "trueMatch"),
+            lights(analysed, "vibrant"),
+            lights(analysed, "trueNeutrals"))

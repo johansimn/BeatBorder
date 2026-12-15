@@ -57,13 +57,19 @@ class SettingsParityTests(unittest.TestCase):
         self.assertEqual(AnimationMode.flow_speed(AnimationMode.MUSIC_SYNC), 0.035)
 
     def test_color_metadata_and_presets(self):
-        self.assertEqual([ColorStyle.title(s) for s in ColorStyle.ALL], ["True Match", "Vibrant"])
+        self.assertEqual([ColorStyle.title(s) for s in ColorStyle.ALL],
+                         ["True Match", "Vibrant", "True Whites & Blacks"])
         self.assertEqual(ColorStyle.subtitle(ColorStyle.TRUE_MATCH),
                          "Faithful wide-gamut album colors without white haze")
         self.assertEqual(ColorStyle.subtitle(ColorStyle.VIBRANT),
                          "Vivid, high-chroma color boost across the border")
+        self.assertEqual(ColorStyle.subtitle(ColorStyle.TRUE_NEUTRALS),
+                         "Faithful album colors with pure white and true black preserved exactly")
         self.assertEqual([ColorSource.title(c) for c in ColorSource.ALL],
-                         ["Album Art", "Custom Gradient", "Sunset", "Ocean", "Neon", "Aurora", "Moonlight"])
+                         ["Album Art", "Custom Gradient", "Sunset", "Ocean", "Neon", "Aurora", "Moonlight",
+                          "True White", "True Black"])
+        self.assertEqual([color.to_hex(c) for c in ColorSource.preset(ColorSource.TRUE_WHITE)], ["#FFFFFF"])
+        self.assertEqual([color.to_hex(c) for c in ColorSource.preset(ColorSource.TRUE_BLACK)], ["#000000"])
         self.assertEqual([color.to_hex(c) for c in ColorSource.preset(ColorSource.SUNSET)],
                          ["#FF5E62", "#FF9966", "#FFC371", "#FF4E8A"])
         self.assertEqual([color.to_hex(c) for c in ColorSource.preset(ColorSource.OCEAN)],
@@ -158,7 +164,7 @@ class MenuParityTests(unittest.TestCase):
         self.assertTrue(next(c for c in more.children if c.label == "Start with Linux").enabled)
         colors = next(e for e in entries if e.label == "Colors")
         self.assertEqual([c.label for c in colors.children if c.action == "settings.set" and c.value[0] == "colorStyle"],
-                         ["True Match", "Vibrant"])
+                         ["True Match", "Vibrant", "True Whites & Blacks"])
         self.assertEqual([c.label for c in colors.children if c.action == "color.pick"],
                          ["Pick Gradient Start Color\u2026", "Pick Gradient End Color\u2026"])
 
@@ -266,10 +272,13 @@ class LinuxAdapterTests(unittest.TestCase):
             mon._playerctl = fake_playerctl  # type: ignore[method-assign]
             with mock.patch.object(mpris, "load_artwork",
                                    side_effect=lambda url: b"cover" if url else None), \
-                    mock.patch.object(mpris, "load_for_palette", return_value=(1, 1, bytes([255, 0, 0]))):
+                    mock.patch.object(mpris, "load_for_palette", return_value=(8, 8, bytes([255, 0, 0]) * 64)):
                 mon._poll_once()
                 self.assertEqual(mon.artwork_bytes, b"cover")
                 self.assertIsNotNone(mon.track)
+                self.assertTrue(mon.album_true_match)
+                self.assertTrue(mon.album_vibrant)
+                self.assertTrue(mon.album_true_neutrals)
                 # Same player switches to a track with no cover: the old cover must disappear.
                 state["meta"] = "Playing\tTrack B\tArtist\tAlbum\t200000000\t\t0"
                 mon._poll_once()
@@ -277,6 +286,7 @@ class LinuxAdapterTests(unittest.TestCase):
                 self.assertIsNone(mon.artwork_bytes)
                 self.assertEqual(mon.album_true_match, [])
                 self.assertEqual(mon.album_vibrant, [])
+                self.assertEqual(mon.album_true_neutrals, [])
                 # A new track with a cover, then the player quits: everything is cleared.
                 state["meta"] = "Playing\tTrack C\tArtist\tAlbum\t200000000\thttps://x/c.jpg\t0"
                 mon._poll_once()

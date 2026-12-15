@@ -185,6 +185,7 @@ class MprisMonitor:
         self._artwork_key: Optional[str] = None
         self._album_tm: List[palette_mod.Region] = []
         self._album_vib: List[palette_mod.Region] = []
+        self._album_tn: List[palette_mod.Region] = []
         self._art_lock = threading.RLock()
         self.track: Optional[TrackInfo] = None
         self.session_app: Optional[str] = None
@@ -304,12 +305,13 @@ class MprisMonitor:
             if art:
                 try:
                     w, h, rgb = load_for_palette(art)
-                    tm, vb = palette_mod.extract_both_pixels(w, h, rgb)
+                    tm, vb, tn = palette_mod.extract_both_pixels(w, h, rgb)
                     with self._art_lock:
                         self._artwork_key = track.key
                         self._artwork_bytes = art
                         self._album_tm = tm
                         self._album_vib = vb
+                        self._album_tn = tn
                     loaded = True
                     art_changed = True
                 except Exception:
@@ -332,11 +334,13 @@ class MprisMonitor:
 
     def _clear_artwork(self) -> bool:
         with self._art_lock:
-            had = self._artwork_bytes is not None or bool(self._album_tm) or bool(self._album_vib)
+            had = (self._artwork_bytes is not None or bool(self._album_tm)
+                   or bool(self._album_vib) or bool(self._album_tn))
             self._artwork_key = None
             self._artwork_bytes = None
             self._album_tm = []
             self._album_vib = []
+            self._album_tn = []
         return had
 
     @property
@@ -353,6 +357,11 @@ class MprisMonitor:
     def album_vibrant(self) -> List[palette_mod.Region]:
         with self._art_lock:
             return list(self._album_vib)
+
+    @property
+    def album_true_neutrals(self) -> List[palette_mod.Region]:
+        with self._art_lock:
+            return list(self._album_tn)
 
     def _control(self, action: str) -> None:
         if not self.available:

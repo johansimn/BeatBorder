@@ -5,8 +5,9 @@ import simd
 ///
 /// Extracts wide-gamut Display P3 pixels at dense/native resolution into perceptual OKLab micro-cells
 /// so subtle color nuances and small vibrant accents survive, then shapes them for either
-/// `ColorStyle.trueMatch` (faithful album colors) or `ColorStyle.vibrant` (high-chroma P3 boost),
-/// both free of milky white washout.
+/// `ColorStyle.trueMatch` (faithful album colors), `ColorStyle.vibrant` (high-chroma P3 boost), or
+/// `ColorStyle.trueNeutrals` (faithful colors with pure white and true black preserved exactly),
+/// all free of milky white washout.
 enum Palette {
     struct Region: Equatable {
         var lab: OKLab
@@ -21,11 +22,13 @@ enum Palette {
         return lights(from: analysed, style: style)
     }
 
-    /// Analyses the artwork once and produces both `trueMatch` and `vibrant` palettes so toggling
-    /// Color Style updates instantaneously.
-    static func extractBoth(from image: NSImage) -> (trueMatch: [Region], vibrant: [Region]) {
+    /// Analyses the artwork once and produces all three palettes so toggling Color Style updates
+    /// instantaneously.
+    static func extractBoth(from image: NSImage) -> (trueMatch: [Region], vibrant: [Region], trueNeutrals: [Region]) {
         let analysed = analyse(image)
-        return (lights(from: analysed, style: .trueMatch), lights(from: analysed, style: .vibrant))
+        return (lights(from: analysed, style: .trueMatch),
+                lights(from: analysed, style: .vibrant),
+                lights(from: analysed, style: .trueNeutrals))
     }
 
     // MARK: Dense wide-gamut clustering
@@ -191,6 +194,9 @@ enum Palette {
         if style == .vibrant {
             return shapeVibrant(picked: picked, chromatic: chromatic, chromaticShare: chromaticShare)
         }
+        if style == .trueNeutrals {
+            return shapeTrueNeutrals(picked: picked, chromaticShare: chromaticShare, dominantChromatic: dominantChromatic)
+        }
         return shapeTrueMatch(picked: picked, chromaticShare: chromaticShare, dominantChromatic: dominantChromatic)
     }
 
@@ -215,36 +221,71 @@ enum Palette {
             let share = region.share / total
             let c = region.lab
             let isWhite = c.L >= 0.80 && c.chroma < 0.045
-            let color: OKLab
-            if c.chroma < 0.035 {
-                // Keep neutral borders tinted in the cover's dominant hue so effects avoid chalky white haze.
-                if let tint = dominantChromatic, chromaticShare >= 0.04 {
-                    let h = tint.lab.hue
-                    if c.L < 0.35 {
-                        let L = max(0.22, min(0.34, 0.18 + c.L * 0.42))
-                        let C = min(OKLab.maxChroma(L: L, h: h, gamut: .displayP3), max(c.chroma, 0.045))
-                        color = OKLab.lch(L, C, h).gamutMapped(.displayP3)
-                    } else {
-                        let L = min(0.52, max(0.32, c.L * 0.56))
-                        let C = min(OKLab.maxChroma(L: L, h: h, gamut: .displayP3), max(c.chroma, 0.055))
-                        color = OKLab.lch(L, C, h).gamutMapped(.displayP3)
-                    }
+            return Region(lab: shapeFaithful(c, dominantChromatic: dominantChromatic, chromaticShare: chromaticShare),
+                          share: share, isWhite: isWhite)
+        }
+    }
+
+    /// True Match's faithful shaping for one region: neutral borders are tinted toward the cover's
+    /// dominant hue and chromatic regions keep their hue without pastel washout.
+    private static func shapeFaithful(_ c: OKLab, dominantChromatic: Region?, chromaticShare: Float) -> OKLab {
+        if c.chroma < 0.035 {
+            // Keep neutral borders tinted in the cover's dominant hue so effects avoid chalky white haze.
+            if let tint = dominantChromatic, chromaticShare >= 0.04 {
+                let h = tint.lab.hue
+                if c.L < 0.35 {
+                    let L = max(0.22, min(0.34, 0.18 + c.L * 0.42))
+                    let C = min(OKLab.maxChroma(L: L, h: h, gamut: .displayP3), max(c.chroma, 0.045))
+                    return OKLab.lch(L, C, h).gamutMapped(.displayP3)
                 } else {
-                    // Truly monochrome artwork: clean cool slate instead of stark white glare.
-                    let L = max(0.26, min(0.56, 0.22 + c.L * 0.38))
-                    color = OKLab.lch(L, max(c.chroma, 0.035), 4.25).gamutMapped(.displayP3)
+                    let L = min(0.52, max(0.32, c.L * 0.56))
+                    let C = min(OKLab.maxChroma(L: L, h: h, gamut: .displayP3), max(c.chroma, 0.055))
+                    return OKLab.lch(L, C, h).gamutMapped(.displayP3)
                 }
             } else {
-                // Faithful album color in Display P3: preserve hue and richness without washing out to white.
-                let h = c.hue
-                var L = c.L
-                if L < 0.30 { L = 0.24 + (L / 0.30) * 0.10 }
-                if L > 0.78 { L = 0.78 - (L - 0.78) * 0.40 }
-                let room = OKLab.maxChroma(L: L, h: h, gamut: .displayP3)
-                let C = min(room, max(c.chroma * 1.12, c.chroma))
-                color = OKLab.lch(L, C, h).gamutMapped(.displayP3)
+                // Truly monochrome artwork: clean cool slate instead of stark white glare.
+                let L = max(0.26, min(0.56, 0.22 + c.L * 0.38))
+                return OKLab.lch(L, max(c.chroma, 0.035), 4.25).gamutMapped(.displayP3)
             }
-            return Region(lab: color, share: share, isWhite: isWhite)
+        }
+        // Faithful album color in Display P3: preserve hue and richness without washing out to white.
+        let h = c.hue
+        var L = c.L
+        if L < 0.30 { L = 0.24 + (L / 0.30) * 0.10 }
+        if L > 0.78 { L = 0.78 - (L - 0.78) * 0.40 }
+        let room = OKLab.maxChroma(L: L, h: h, gamut: .displayP3)
+        let C = min(room, max(c.chroma * 1.12, c.chroma))
+        return OKLab.lch(L, C, h).gamutMapped(.displayP3)
+    }
+
+    /// True Whites & Blacks: faithful album colors, with near-white and near-black regions snapped
+    /// to exact pure white / pure black instead of being tinted or lifted.
+    private static func shapeTrueNeutrals(picked: [Region], chromaticShare: Float, dominantChromatic: Region?) -> [Region] {
+        var working = picked
+        if chromaticShare >= 0.04 {
+            let neutralShare = 1 - chromaticShare
+            if neutralShare > 0.25 {
+                let neutralScale: Float = 0.20 / neutralShare
+                let colorScale: Float = 0.80 / chromaticShare
+                for i in working.indices {
+                    working[i].share *= working[i].lab.chroma < 0.035 ? neutralScale : colorScale
+                }
+            }
+        }
+        let total = max(working.reduce(Float(0)) { $0 + $1.share }, 1e-6)
+        working = sortAroundHueWheel(working)
+        return working.map { region in
+            let share = region.share / total
+            let c = region.lab
+            let isWhite = c.L >= 0.80 && c.chroma < 0.045
+            if c.L >= 0.92 && c.chroma <= 0.03 {
+                return Region(lab: OKLab(L: 1, a: 0, b: 0), share: share, isWhite: true)
+            }
+            if c.L <= 0.08 && c.chroma <= 0.03 {
+                return Region(lab: OKLab(L: 0, a: 0, b: 0), share: share, isWhite: false)
+            }
+            return Region(lab: shapeFaithful(c, dominantChromatic: dominantChromatic, chromaticShare: chromaticShare),
+                          share: share, isWhite: isWhite)
         }
     }
 
@@ -366,12 +407,20 @@ enum Palette {
         return best
     }
 
+    /// Exact pure white / pure black from a user pick or preset, kept unchanged in every color style.
+    private static func pureNeutral(_ lab: OKLab) -> OKLab? {
+        if lab.L >= 0.97 && lab.chroma <= 0.012 { return OKLab(L: 1, a: 0, b: 0) }
+        if lab.L <= 0.03 && lab.chroma <= 0.012 { return OKLab(L: 0, a: 0, b: 0) }
+        return nil
+    }
+
     /// Any palette (preset, custom gradient) made rim-ready without reordering it: a perceptual
     /// in-between colour wherever two neighbours would meet in a grey RGB blend, with optional
-    /// Vibrant P3 boost.
+    /// Vibrant P3 boost. Pure white and pure black are never tinted or lifted.
     static func blendable(_ colours: [NSColor], style: ColorStyle = .trueMatch) -> [NSColor] {
         let labs = colours.map { c -> OKLab in
             let lab = OKLab(nsColor: c)
+            if let neutral = pureNeutral(lab) { return neutral }
             guard style == .vibrant else { return lab.gamutMapped(.displayP3) }
             if lab.chroma < 0.035 {
                 // Give neutral presets (e.g. Moonlight) a sleek cool-indigo glow instead of white haze.
@@ -398,8 +447,10 @@ enum Palette {
     }
 
     /// A colour someone picked, lifted just enough to read as light without washing deep colors into pastel.
+    /// Pure white and pure black stay exactly as chosen in every style.
     static func glowing(_ colour: NSColor, style: ColorStyle = .trueMatch) -> NSColor {
         let c = OKLab(nsColor: colour)
+        if let neutral = pureNeutral(c) { return neutral.nsColor }
         let minL: Float = style == .vibrant ? 0.36 : 0.26
         if c.L >= minL && style == .trueMatch { return c.gamutMapped(.displayP3).nsColor }
         let L = max(c.L, minL)

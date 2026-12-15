@@ -52,6 +52,8 @@ def _swatch_pixmap(colors, width: int = 26, height: int = 12) -> QPixmap:
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     if not colors:
         colors = [(0.5, 0.5, 0.5)]
+    if len(colors) == 1:
+        colors = [colors[0], colors[0]]
     grad = QLinearGradient(0, 0, width, 0)
     for i, c in enumerate(colors):
         r, g, b = rgb_bytes(c)
@@ -670,8 +672,15 @@ class MiniPlayer(QWidget):
 
     def _album_regions(self):
         s = self.controller.store.current
-        raw = self.controller.player.album_vibrant if s.colorStyle == ColorStyle.VIBRANT else self.controller.player.album_true_match
-        return palette_mod.accent_palette(raw, s.whiteCoverAccents)
+        if s.colorStyle == ColorStyle.VIBRANT:
+            raw = self.controller.player.album_vibrant
+        elif s.colorStyle == ColorStyle.TRUE_NEUTRALS:
+            raw = self.controller.player.album_true_neutrals
+        else:
+            raw = self.controller.player.album_true_match
+        if s.colorStyle == ColorStyle.TRUE_MATCH:
+            return palette_mod.accent_palette(raw, s.whiteCoverAccents)
+        return raw
 
 
 # ---------------------------------------------------------------------------

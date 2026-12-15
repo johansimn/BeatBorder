@@ -52,12 +52,13 @@ enum AnimationMode: String, CaseIterable {
 
 /// How album and effect colors are rendered around the screen.
 enum ColorStyle: String, CaseIterable {
-    case trueMatch, vibrant
+    case trueMatch, vibrant, trueNeutrals
 
     var title: String {
         switch self {
         case .trueMatch: return "True Match"
         case .vibrant: return "Vibrant"
+        case .trueNeutrals: return "True Whites & Blacks"
         }
     }
 
@@ -65,13 +66,14 @@ enum ColorStyle: String, CaseIterable {
         switch self {
         case .trueMatch: return "Faithful wide-gamut album colors without white haze"
         case .vibrant: return "Vivid, high-chroma color boost across the border"
+        case .trueNeutrals: return "Faithful album colors with pure white and true black preserved exactly"
         }
     }
 }
 
 /// Where the glow colors come from.
 enum ColorSource: String, CaseIterable {
-    case album, custom, sunset, ocean, neon, aurora, mono
+    case album, custom, sunset, ocean, neon, aurora, mono, trueWhite, trueBlack
 
     var title: String {
         switch self {
@@ -82,6 +84,8 @@ enum ColorSource: String, CaseIterable {
         case .neon: return "Neon"
         case .aurora: return "Aurora"
         case .mono: return "Moonlight"
+        case .trueWhite: return "True White"
+        case .trueBlack: return "True Black"
         }
     }
 
@@ -94,6 +98,8 @@ enum ColorSource: String, CaseIterable {
         case .neon: return [c(0xFF00E5), c(0x00F0FF), c(0x7B2FFF), c(0xFF2E63)]
         case .aurora: return [c(0x00FFA3), c(0x03E1FF), c(0xDC1FFF), c(0x00FF6A)]
         case .mono: return [c(0x9BB4FF), c(0x6E8EFF), c(0xC2D1FF), c(0x88A5FF)]
+        case .trueWhite: return [c(0xFFFFFF)]
+        case .trueBlack: return [c(0x000000)]
         }
     }
 }

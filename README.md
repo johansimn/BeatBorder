@@ -49,8 +49,9 @@ everything else (animation, colors, glow, width, beat punch, beat delay, quality
 displays, moving lights, equalizer edges, Reduce Flashing, hide from screenshots, start with Windows).
 It uses the same beat detector, light engine and album colors as the Mac app. The song and cover come
 from Windows' media controls, and the beat from a capture of Spotify's or Apple Music's own sound
-(nothing is recorded or saved). The current build includes Lumn, True Match / Vibrant, white-cover
-accents, and ±5 ms beat timing controls. With Bluetooth headphones, set Beat Delay to +200 ms.
+(nothing is recorded or saved). The current build includes Lumn, True Match / Vibrant / True Whites &
+Blacks, white-cover accents, True White and True Black presets, and ±5 ms beat timing controls.
+With Bluetooth headphones, set Beat Delay to +200 ms.
 
 The Windows version is new and hasn't been tested on many PCs yet. The tray menu holds the settings;
 the separate Settings and Mini Player windows and HDR glow are macOS-only. If something's off, the
@@ -63,7 +64,8 @@ log is under right-click → More → Open Log Folder.
 BeatBorder for Linux lives in [`linux/`](linux/README.md). It reads the song and cover through MPRIS,
 listens to the PulseAudio/PipeWire output monitor for beats, and draws the same Lumn and neon rim
 looks in a click-through X11/XWayland overlay. It includes the tray menu, Settings, Welcome and Mini
-Player windows, True Match / Vibrant palettes, the 24-band equalizer and 60 automated tests.
+Player windows, True Match / Vibrant / True Whites & Blacks palettes, True White and True Black
+presets, the 24-band equalizer and 63 automated tests.
 
 Native Wayland layer-shell, HDR glow, and live Linux audio/MPRIS/tray paths are not verified in this
 workspace. See the Linux README for requirements, limitations and test commands.
@@ -170,6 +172,7 @@ Needs the Xcode Command Line Tools only.
 ./package.sh     # builds a universal (Apple silicon + Intel) dist/BeatBorder.zip
 ./beatbench.sh   # offline beat-sync bench (no audio permission needed); `./beatbench.sh check` fails on regressions
 ./beatbench.sh check -mode lumn   # Lumn mode: 60/40 ring, beat swell, flash limit
+./tools/palettetest.sh              # True Match / Vibrant / True Whites & Blacks palette checks
 ./tools/shadercheck.sh             # compiles the Metal shader offline
 ```
 
