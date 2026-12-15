@@ -269,7 +269,10 @@ sealed class LightEngine
             {
                 gridHits = 0; gridHitCount = 0; gridMissRun = 0; lastGridIndex = double.NaN;
             }
-            if (beat.TempoConfidence > 0.45f && beat.Period > 0.25 && patternMisses < 2) PredictPattern(t + ahead);
+            // A repeating kick pattern is a stronger cue than a confident tempo: half-time trap
+            // grooves can keep confidence below 0.45 while their kicks repeat exactly. Predict
+            // those repeats early, so the flash does not wait for the detector's 10-30 ms lag.
+            if (beat.TempoConfidence > 0.2f && beat.Period > 0.25 && patternMisses < 2) PredictPattern(t + ahead);
             if (pendingPattern is double pp && t - pp > 0.12)
             {
                 if (beat.BeatNear(pp, 0.07) == null) patternMisses++; else patternMisses = 0;

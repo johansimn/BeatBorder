@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <BaseOutputPath>../bin/tests/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../obj/tests/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

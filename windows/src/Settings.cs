@@ -107,6 +107,8 @@ public sealed record SettingsData
     public AnimationMode Mode { get; set; } = AnimationMode.MusicSync;
     public ColorSource ColorSource { get; set; } = ColorSource.Album;
     public ColorStyle ColorStyle { get; set; } = ColorStyle.Vibrant;
+    /// Use the cover's accent colours across the rim when white covers most of the artwork.
+    public bool WhiteCoverAccents { get; set; } = false;
     /// Overall brightness of the glow, 0.2 ... 1.5.
     public double Intensity { get; set; } = 0.85;
     /// Glow reach in points (1/96 inch), 20 ... 500.
@@ -141,7 +143,10 @@ static class Settings
     {
         get
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BeatBorder");
+            // The env override keeps tests and portable runs away from the user's real settings.
+            var dir = Environment.GetEnvironmentVariable("BEATBORDER_DATA_DIR");
+            if (string.IsNullOrEmpty(dir))
+                dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BeatBorder");
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -175,7 +180,7 @@ static class Settings
             copy.Intensity = Math.Clamp(copy.Intensity, 0.2, 1.5);
             copy.Thickness = Math.Clamp(copy.Thickness, 20, 500);
             copy.Sensitivity = Math.Clamp(copy.Sensitivity, 0, 1);
-            copy.SyncOffset = Math.Clamp(copy.SyncOffset, -100, 400);
+            copy.SyncOffset = Math.Clamp(copy.SyncOffset, -100, 300);
             current = copy;
             try { File.WriteAllText(FilePath, JsonSerializer.Serialize(copy, json)); }
             catch (Exception e) { Log.Write("Couldn't save settings: " + e.Message); }

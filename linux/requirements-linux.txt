@@ -1,0 +1,7 @@
+# BeatBorder for Linux runtime dependencies.
+# PyQt6: click-through edge overlay, tray icon, Settings/Welcome/Mini Player windows.
+# numpy: optional acceleration for the FFT beat detector and rim rasteriser (falls back to pure Python).
+# Pillow: album artwork decoding (JPEG/WebP/PNG) in fallback/Tk mode and when Qt image plugins are absent.
+PyQt6>=6.5
+numpy>=1.24
+Pillow>=9.5

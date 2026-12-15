@@ -321,7 +321,10 @@ final class LightEngine {
             // bars (or half-bars) ago will land again one bar (half-bar) later. Predict it, so these
             // grooves flash on time too, not only four-on-the-floor. Two misses switch it off until
             // the pattern is back.
-            if beat.tempoConfidence > 0.45, beat.period > 0.25, patternMisses < 2 {
+            // A repeating kick pattern is a stronger cue than a confident tempo: half-time trap
+            // grooves can keep confidence below 0.45 while their kicks repeat exactly. Predict
+            // those repeats early, so the flash does not wait for the detector's 10-30 ms lag.
+            if beat.tempoConfidence > 0.2, beat.period > 0.25, patternMisses < 2 {
                 predictPattern(beat, upTo: t + ahead)
             }
             if let p = pendingPattern, t - p > 0.12 {
