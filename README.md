@@ -11,7 +11,7 @@ around the notch).
 
 **Hero Walkthrough — Music Sync, OKLab Album Crossfades, Equalizer Edges & Windows 11 Preview** ([full 1080p MP4](../../releases/download/v1.2/BeatBorder-Hero-Demo.mp4))
 
-https://github.com/user-attachments/assets/8461df34-f7cf-4f15-929c-2e3d082f041d
+https://github.com/user-attachments/assets/e1a56e1e-6b4a-41f3-a1b2-a08933c0189b
 
 ![BeatBorder live animated preview showing Music Sync and OKLab color crossfade](docs/media/beatborder-hero-demo.gif)
 
