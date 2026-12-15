@@ -1,9 +1,10 @@
 # BeatBorder
 
-A neon glow around the edges of your Mac's (or PC's) screen. It takes its colors from the album art of whatever
-you're playing in Spotify or Apple Music, and it moves with the music: kicks flash it, the bass swells
-it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up
-around the notch).
+A glow around the edges of your Mac's (or PC's) screen. It takes its colors from the album art of whatever
+you're playing in Spotify or Apple Music. In the neon modes, kicks flash it, the bass swells it, the
+highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around
+the notch). **Lumn** mode is the wide, soft two-color ambient wash: album colors at 60% / 40%, fading
+smoothly inward from the bezel and swelling gently with each beat.
 
 ![BeatBorder neon rim light wrapping the MacBook notch with the Liquid Glass Mini Player](docs/media/beatborder-hero.png)
 
@@ -37,7 +38,8 @@ You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Appl
 
 ## Windows (preview)
 
-BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**. Grab
+BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**, with the same
+Lumn mode and beat-synced neon modes. Grab
 **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
 [Windows release](../../releases/tag/v1.2-windows), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
@@ -71,8 +73,11 @@ are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, B
 Apple Music only once you actually play something in it.
 
 **Animation.** Music Sync pulses with the beat. With nothing playing for a few seconds it settles
-into a still glow and stops drawing until the music comes back. Flow drifts the colors around the
-screen, Calm breathes slowly, and Still is a steady glow.
+into a still glow and stops drawing until the music comes back. **Lumn** draws the soft ambient wash
+described above: two album colors split 60/40 around the rim, a thin always-lit rim and a wide soft
+wash whose three broad lobes (plus a fine six-lobe ripple) travel around the screen, swelling wider
+and brighter with each beat. It skips the equalizer, comets and accents. Flow drifts the colors
+around the screen, Calm breathes slowly, and Still is a steady glow.
 
 **Quality**
 
@@ -121,7 +126,13 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
   gradient is built and blended in OKLab on the CPU and shown exactly as chosen, and song changes
   crossfade the whole rim in OKLab, without a jump when the palettes have different lengths.
 - **Drawing**: a Metal shader that only touches strips along the screen edges and around the notch,
-  with the frame rate dropped whenever nothing needs to move.
+  with the frame rate dropped whenever nothing needs to move. Lumn mode ([trylumn.xyz](https://www.trylumn.xyz/))
+  is built into the same engine: a two-color OKLab palette ring (60% primary, 40% secondary) feeds a
+  thin rim (`0.90 × exp(-d / (0.018 × reach))`) and a wide shoulder wash weighted by three travelling
+  lobes and a faster six-lobe ripple (`1.85 × lobe^1.35 × exp(-max(d - 0.056 × reach, 0) / (0.071 × reach))`),
+  cut off at 1.42× reach. It is 1.5× the neon thickness, lights the full worst-case depth during beat
+  swells, and uses a soft ~45 ms beat attack with beat-driven reach/brightness swell. It skips the
+  equalizer, travelling lights and accents, so its CPU cost is lower than a full neon frame.
 
 ### Perceptual OKLab Album Color Matching
 
@@ -143,6 +154,8 @@ Needs the Xcode Command Line Tools only.
 ./build.sh       # builds build/BeatBorder.app
 ./package.sh     # builds a universal (Apple silicon + Intel) dist/BeatBorder.zip
 ./beatbench.sh   # offline beat-sync bench (no audio permission needed); `./beatbench.sh check` fails on regressions
+./beatbench.sh check -mode lumn   # Lumn mode: 60/40 ring, beat swell, flash limit
+./tools/shadercheck.sh             # compiles the Metal shader offline
 ```
 
 `beatbench.sh` runs the app's real beat detector and light engine on synthetic songs and on the Apple

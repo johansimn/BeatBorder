@@ -83,7 +83,7 @@ sealed class OverlayRenderer : IDisposable
             }
 
             foreach (var m in monitors)
-                if (MathF.Abs(m.Raster.LaidOutThickness - f.Thickness) > 0.01f) { Layout(s); break; }
+                if (MathF.Abs(m.Raster.LaidOutThickness - f.Thickness) > 0.01f || m.Raster.Mode != s.Mode) { Layout(s); break; }
 
             if (visible)
             {
@@ -171,7 +171,7 @@ sealed class OverlayRenderer : IDisposable
             if (s.Displays == DisplayScope.Main && !primary) continue;
             try
             {
-                var raster = new RimRaster(rect.Right - rect.Left, rect.Bottom - rect.Top, scale, (float)s.Thickness);
+                var raster = new RimRaster(rect.Right - rect.Left, rect.Bottom - rect.Top, scale, (float)s.Thickness, s.Mode);
                 var m = new MonitorRim(rect.Left, rect.Top, raster);
                 m.SetCaptureHidden(captureHidden);
                 monitors.Add(m);
