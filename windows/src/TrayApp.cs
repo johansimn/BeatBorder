@@ -103,7 +103,7 @@ sealed class TrayApp : ApplicationContext
     void UpdateAudio()
     {
         var s = Settings.Current;
-        bool active = s.Enabled && s.Mode == AnimationMode.MusicSync;
+        bool active = s.Enabled && s.Mode.NeedsBeat();
         var t = player.Track;
         audio.SetTarget(t?.App ?? player.SessionApp, t?.IsPlaying ?? false, active);
     }
@@ -111,6 +111,26 @@ sealed class TrayApp : ApplicationContext
     void UpdatePalette()
     {
         var s = Settings.Current;
+        // Lumn uses the exact two selected colors (60/40), without the neon palette's added
+        // midpoints and dark-color lift.
+        if (s.Mode == AnimationMode.Lumn)
+        {
+            switch (s.ColorSource)
+            {
+                case ColorSource.Album:
+                    var albumLumn = s.ColorStyle == ColorStyle.Vibrant ? player.AlbumVibrant : player.AlbumTrueMatch;
+                    if (albumLumn.Count == 0) engine.SetPalette(LightEngine.FallbackPalette);
+                    else engine.SetAlbumPalette(albumLumn);
+                    break;
+                case ColorSource.Custom:
+                    engine.SetPalette(new[] { Settings.CustomAColor, Settings.CustomBColor });
+                    break;
+                default:
+                    engine.SetPalette(s.ColorSource.Preset() ?? LightEngine.FallbackPalette);
+                    break;
+            }
+            return;
+        }
         switch (s.ColorSource)
         {
             case ColorSource.Album:
@@ -224,8 +244,12 @@ sealed class TrayApp : ApplicationContext
         displays.DropDownItems.Add(Check("All Displays", s.Displays == DisplayScope.All, () => Settings.Update(x => x.Displays = DisplayScope.All)));
         displays.DropDownItems.Add(Check("Main Display Only", s.Displays == DisplayScope.Main, () => Settings.Update(x => x.Displays = DisplayScope.Main)));
         more.DropDownItems.Add(displays);
-        more.DropDownItems.Add(Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights)));
-        more.DropDownItems.Add(Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer)));
+        var moving = Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights));
+        moving.Enabled = s.Mode != AnimationMode.Lumn;
+        more.DropDownItems.Add(moving);
+        var eqEdges = Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer));
+        eqEdges.Enabled = s.Mode != AnimationMode.Lumn;
+        more.DropDownItems.Add(eqEdges);
         more.DropDownItems.Add(Check("Reduce Flashing", s.ReduceFlashing, () => Settings.Update(x => x.ReduceFlashing = !x.ReduceFlashing)));
         more.DropDownItems.Add(Check("Hide from Screenshots", s.HideFromCapture, () => Settings.Update(x => x.HideFromCapture = !x.HideFromCapture)));
         more.DropDownItems.Add(new ToolStripSeparator());
@@ -234,7 +258,7 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(more);
 
         menu.Items.Add(new ToolStripSeparator());
-        string status = s.Mode != AnimationMode.MusicSync ? "Beat Sync: off (choose Music Sync)"
+        string status = !s.Mode.NeedsBeat() ? "Beat Sync: off (choose Music Sync or Lumn)"
             : !s.Enabled ? "Beat Sync: off" : audio.Status;
         menu.Items.Add(new ToolStripMenuItem(status) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());

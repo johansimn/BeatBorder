@@ -139,7 +139,7 @@ final class WelcomeModel: ObservableObject {
     func allowAudio() {
         audioRequested = true
         audioStep = .working
-        if Settings.shared.mode != .musicSync { Settings.shared.mode = .musicSync }
+        if !Settings.shared.mode.needsBeat { Settings.shared.mode = .musicSync }
         // settingsChanged starts the tap now that the audio step is reached.
         NotificationCenter.default.post(name: Settings.didChange, object: Settings.shared)
         audio.start()

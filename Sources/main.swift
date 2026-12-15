@@ -166,12 +166,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audio.setAnalysisHop(s.quality.analysisHop)
         audio.setSyncOffset(milliseconds: s.syncOffset)
         // Only capture audio while it's actually used (and never before the welcome window asks).
-        if s.enabled && s.mode == .musicSync && (s.onboardingDone || welcome?.wantsAudio == true) { audio.start() } else { audio.stop() }
+        if s.enabled && s.mode.needsBeat && (s.onboardingDone || welcome?.wantsAudio == true) { audio.start() } else { audio.stop() }
         player.updatePolling()
     }
 
     private func updatePalette() {
         let s = Settings.shared
+        // Lumn takes the selected two colors exactly as chosen: 60% primary, 40% secondary. The
+        // neon palette helpers add midpoints and lift dark colors, which would turn Lumn's two
+        // colors pastel and shift its hues.
+        if s.mode == .lumn {
+            switch s.colorSource {
+            case .album:
+                if player.albumPalette.isEmpty { LightEngine.shared.setPalette(LightEngine.fallbackPalette) }
+                else { LightEngine.shared.setAlbumPalette(player.displayPalette) }
+            case .custom:
+                LightEngine.shared.setPalette([s.customA, s.customB])
+            default:
+                LightEngine.shared.setPalette(s.colorSource.preset ?? LightEngine.fallbackPalette)
+            }
+            return
+        }
         switch s.colorSource {
         case .album:
             if player.albumPalette.isEmpty {

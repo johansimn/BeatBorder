@@ -100,7 +100,7 @@ struct GlowUniforms {
     var drop: Float = 0
     var eqAmount: Float = 0
     var proportionalAlbumColor: Float = 0
-    var pad1: Float = 0
+    var mode: Float = 0          // 0 = neon rim, 1 = Lumn ambient wash
 }
 
 /// How long after the display link's target time a frame actually reaches the screen, measured
@@ -148,6 +148,7 @@ final class GlowView: NSView {
     private var quality = Settings.shared.quality
     private var visibleOnScreen = true
     private var laidOutThickness: Double = -1
+    private var laidOutMode = AnimationMode.musicSync
     private var renderScale: CGFloat = 2
     private var frameIndex: UInt32 = 0
     private let presentDelay = PresentDelay()
@@ -211,7 +212,7 @@ final class GlowView: NSView {
             for strip in strips { configure(strip.layer, hdr: hdr) }
             if rescale { layoutStrips() }
         }
-        if s.thickness != laidOutThickness { layoutStrips() }
+        if s.thickness != laidOutThickness || s.mode != laidOutMode { layoutStrips() }
         wake()
     }
 
@@ -259,10 +260,16 @@ final class GlowView: NSView {
     private func layoutStrips() {
         let W = bounds.width, H = bounds.height
         guard W > 0, H > 0 else { return }
-        laidOutThickness = Settings.shared.thickness
+        let layoutSettings = Settings.shared
+        laidOutThickness = layoutSettings.thickness
+        laidOutMode = layoutSettings.mode
         let scale = quality.renderScale(backing: window?.backingScaleFactor ?? 2)
         renderScale = scale
-        let depth = min(ceil(CGFloat(laidOutThickness) * 1.55 * 1.35) + 2, min(W, H) / 2)
+        // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
+        // (pulse + level + drop) and fades out by 1.42× its swelled reach. Give the strip the
+        // full worst-case depth so the wash never hits a hard clipped edge.
+        let depthFactor: CGFloat = laidOutMode == .lumn ? 1.5 * 1.42 * 1.43 : 1.55 * 1.35
+        let depth = min(ceil(CGFloat(laidOutThickness) * depthFactor) + 2, min(W, H) / 2)
         let sideHeight = max(H - 2 * depth, 0)
         let notch = notchRect(scale: 1)
         let notchStrip: CGRect
@@ -356,8 +363,9 @@ final class GlowView: NSView {
         var u = GlowUniforms()
         u.proportionalAlbumColor = LightEngine.shared.balancesAlbumColors ? 1 : 0
         u.size = SIMD2(Float(bounds.width * scale), Float(bounds.height * scale))
-        u.thickness = f.thickness * Float(scale)
+        u.thickness = f.thickness * (f.lumn ? 1.5 : 1.0) * Float(scale)
         u.corner = Float((screenIsBuiltIn ? 11 : 0) * scale)
+        u.mode = f.lumn ? 1 : 0
         u.intensity = f.intensity
         u.phase = f.phase
         u.clock = f.clock

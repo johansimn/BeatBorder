@@ -20,6 +20,7 @@ sealed class LightEngine
     readonly object paletteGate = new();
     List<Vector3> targetColors = new();
     List<Palette.Region> albumPalette = new();
+    AnimationMode ringMode = AnimationMode.MusicSync;
     bool balancesAlbumColors;
     OKLab[] lutTarget = Array.Empty<OKLab>();
     float paletteLuminance = 0.6f;
@@ -101,26 +102,56 @@ sealed class LightEngine
         var p = palette.ToList();
         if (p.Count == 0) p = FallbackPalette.ToList();
         if (p.Count > 6) p = p.Take(6).ToList();
+        var mode = Settings.Current.Mode;
         lock (paletteGate)
         {
-            if (!balancesAlbumColors && p.SequenceEqual(targetColors)) return;
+            if (!balancesAlbumColors && p.SequenceEqual(targetColors) && ringMode == mode) return;
             balancesAlbumColors = false;
             albumPalette = new();
             targetColors = p;
-            SetRing(Ring(p));
+            ringMode = mode;
+            SetRing(CurrentRing());
         }
     }
 
     public void SetAlbumPalette(List<Palette.Region> palette)
     {
         if (palette.Count == 0) return;
+        var mode = Settings.Current.Mode;
         lock (paletteGate)
         {
-            if (balancesAlbumColors && palette.SequenceEqual(albumPalette)) return;
+            if (balancesAlbumColors && palette.SequenceEqual(albumPalette) && ringMode == mode) return;
             balancesAlbumColors = true;
             albumPalette = palette.ToList();
-            SetRing(Palette.Ring(palette, LutSize));
+            ringMode = mode;
+            SetRing(CurrentRing());
         }
+    }
+
+    /// Caller holds paletteGate. The ring for the current look: a full palette cycle for the neon
+    /// modes, or Lumn's two-colour 60/40 gradient.
+    OKLab[] CurrentRing()
+    {
+        if (balancesAlbumColors)
+            return ringMode == AnimationMode.Lumn ? LumnRing(albumPalette.Select(r => r.Lab).ToList()) : Palette.Ring(albumPalette, LutSize);
+        return ringMode == AnimationMode.Lumn ? LumnRing(targetColors.Select(OKLab.FromSrgb).ToList()) : Ring(targetColors);
+    }
+
+    /// Lumn's two-colour gradient: primary holds 60% of the rim, secondary 40%, with short OKLab
+    /// transitions and a smooth wrap. Matches LightEngine.lumnRing on macOS.
+    static OKLab[] LumnRing(List<OKLab> labs)
+    {
+        var primary = labs.Count > 0 ? labs[0] : new OKLab(0.66f, 0.04f, -0.18f);
+        var secondary = labs.Count > 1 ? labs[1] : primary;
+        var ring = new OKLab[LutSize];
+        for (int i = 0; i < LutSize; i++)
+        {
+            float f = (float)i / LutSize;
+            float d = Math.Min(f, 1 - f);
+            float x = Math.Clamp((d - 0.26f) / 0.08f, 0, 1);
+            ring[i] = primary.Mix(secondary, x * x * (3 - 2 * x));
+        }
+        return ring;
     }
 
     void SetRing(OKLab[] ring)
@@ -163,6 +194,9 @@ sealed class LightEngine
         }
         bool gentle = s.ReduceFlashing || reduceMotion;
 
+        if (mode != ringMode)
+            lock (paletteGate) { ringMode = mode; SetRing(CurrentRing()); }
+
         OKLab[] target; float paletteLum; bool paletteRed;
         lock (paletteGate) { target = lutTarget; paletteLum = paletteLuminance; paletteRed = paletteIsRed; }
 
@@ -197,8 +231,9 @@ sealed class LightEngine
         float punch = (float)s.Sensitivity;
         float punchGain = Math.Min(punch / 0.3f, 1);
         bool extreme = s.Quality == Quality.Extreme;
+        bool lumn = mode == AnimationMode.Lumn;
         float pulse = 0, accent = 0, targetLevel = 0;
-        HearingMusic = mode == AnimationMode.MusicSync && now - beat.LastSoundTime < 1.0;
+        HearingMusic = mode.NeedsBeat() && now - beat.LastSoundTime < 1.0;
         if (!HearingMusic) tempo = 0;
 
         if (HearingMusic)
@@ -209,6 +244,7 @@ sealed class LightEngine
             float baseDecay = extreme ? 0.085f + 0.045f * punch : 0.11f + 0.055f * punch;
             double activePeriod = beat.TempoConfidence > 0.45f && beat.Period > 0.25 ? beat.Period : tempo;
             float decay = activePeriod > 0 ? Math.Min(baseDecay, (float)Math.Min(0.24, Math.Max(0.08, activePeriod * 0.32))) : baseDecay;
+            if (lumn) decay = Math.Min(0.26f, Math.Max(0.12f, decay * 1.3f));
 
             bool gridOK = beat.TempoConfidence > 0.45f && beat.Period > 0.25 && beat.GridTime > 0;
             if (gridOK)
@@ -260,19 +296,23 @@ sealed class LightEngine
             }
 
             tempo = beat.TempoConfidence > 0.45f && beat.Period > 0.25 ? beat.Period : 0;
-            if (beat.Accents.Latest(t) is { } a && t - a.time < 0.6)
+            if (!lumn && beat.Accents.Latest(t) is { } a && t - a.time < 0.6)
                 accent = a.strength * MathF.Exp(-(float)(t - a.time) / 0.11f);
             targetLevel = 0.5f * beat.Breath + 0.5f * beat.Level * beat.Level;
 
-            float up = (float)(1 - Math.Exp(-dt / (extreme ? 0.008 : 0.02)));
-            float down = (float)(1 - Math.Exp(-dt / (extreme ? 0.09 : 0.14)));
-            float slow = (float)(1 - Math.Exp(-dt / 0.25));
-            for (int i = 0; i < 24; i++)
+            // Lumn's ambient wash does not use the 24-band equalizer; skip those followers.
+            if (!lumn)
             {
-                float v = float.IsFinite(beat.Bands[i]) ? beat.Bands[i] : 0;
-                eqSlow[i] += (v - eqSlow[i]) * slow;
-                if (extreme && !gentle) v = Math.Min(v + 1.2f * Math.Max(v - eqSlow[i], 0), 1);
-                eq[i] += (v - eq[i]) * (v > eq[i] ? up : down);
+                float up = (float)(1 - Math.Exp(-dt / (extreme ? 0.008 : 0.02)));
+                float down = (float)(1 - Math.Exp(-dt / (extreme ? 0.09 : 0.14)));
+                float slow = (float)(1 - Math.Exp(-dt / 0.25));
+                for (int i = 0; i < 24; i++)
+                {
+                    float v = float.IsFinite(beat.Bands[i]) ? beat.Bands[i] : 0;
+                    eqSlow[i] += (v - eqSlow[i]) * slow;
+                    if (extreme && !gentle) v = Math.Min(v + 1.2f * Math.Max(v - eqSlow[i], 0), 1);
+                    eq[i] += (v - eq[i]) * (v > eq[i] ? up : down);
+                }
             }
 
             if (musicSince < 0)
@@ -296,22 +336,24 @@ sealed class LightEngine
             targetLevel = (float)(0.5 + 0.5 * Math.Sin(now * 2 * Math.PI * rate)) * 0.5f;
         }
 
-        bool resting = mode == AnimationMode.MusicSync && !HearingMusic && now - lastMusic > 8;
+        bool resting = mode.NeedsBeat() && !HearingMusic && now - lastMusic > 8;
         rest += ((resting ? 1 : 0) - rest) * (float)(1 - Math.Exp(-dt / (resting ? 0.8 : 0.15)));
         if (resting && rest > 0.995f) rest = 1;
         if (!resting && rest < 0.005f) rest = 0;
         targetLevel += (0.22f - targetLevel) * rest;
         double motion = 1 - rest;
 
-        if (!HearingMusic)
+        if (!HearingMusic || lumn)
         {
             float fall = (float)(1 - Math.Exp(-dt / 0.3));
             for (int i = 0; i < 24; i++) { eq[i] -= eq[i] * fall; eqSlow[i] -= eqSlow[i] * fall; }
-            musicSince = -1;
+            if (lumn) eqAmount = 0;
+            if (!HearingMusic) musicSince = -1;
         }
         drop *= (float)Math.Exp(-dt / 1.2);
         bool sounding = HearingMusic && now - beat.LastSoundTime < 0.15;
-        eqAmount += ((s.Equalizer && sounding ? 1 : 0) - eqAmount) * (float)(1 - Math.Exp(-dt / (sounding ? 0.5 : 0.12)));
+        if (!lumn)
+            eqAmount += ((s.Equalizer && sounding ? 1 : 0) - eqAmount) * (float)(1 - Math.Exp(-dt / (sounding ? 0.5 : 0.12)));
         if (eqAmount < 0.001f) eqAmount = 0;
         colorStep += (colorStepTarget - colorStep) * (1 - Math.Exp(-dt / 0.12));
         if (colorStepTarget > 1000) { colorStepTarget -= 1000; colorStep -= 1000; }
@@ -321,21 +363,36 @@ sealed class LightEngine
         kick *= (float)Math.Exp(-dt / 0.35);
         if (kick < 0.001f) kick = 0;
 
-        double speed = reduceMotion ? 0 : (mode.FlowSpeed() + kick * 0.15) * motion;
+        double speed = reduceMotion ? 0 : (mode.FlowSpeed() + kick * (lumn ? 0.08 : 0.15)) * motion;
         phase = (phase + dt * speed) % 1;
-        double baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.TravelSpeed();
-        double travelSpeed = reduceMotion ? 0 : (baseTravel + kick * 0.5 + drop * 0.5) * motion;
-        travel = (travel + dt * travelSpeed) % 1;
-        streaks += ((s.MovingLights ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
-        float highs = 0;
-        for (int i = 16; i < 24; i++) highs += eq[i];
-        highs /= 8;
-        double flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : 1 + 1.8 * highs * eqAmount;
-        if (mode != AnimationMode.Still && !reduceMotion) clock += dt * flowRate * motion;
+        if (lumn)
+        {
+            double travelSpeed = reduceMotion ? 0 : (mode.TravelSpeed() + kick * 0.20 + drop * 0.15) * motion;
+            travel = (travel + dt * travelSpeed) % 1;
+        }
+        else
+        {
+            double baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.TravelSpeed();
+            double travelSpeed = reduceMotion ? 0 : (baseTravel + kick * 0.5 + drop * 0.5) * motion;
+            travel = (travel + dt * travelSpeed) % 1;
+            float highs = 0;
+            for (int i = 16; i < 24; i++) highs += eq[i];
+            highs /= 8;
+            double flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : 1 + 1.8 * highs * eqAmount;
+            if (mode != AnimationMode.Still && !reduceMotion) clock += dt * flowRate * motion;
+        }
+        streaks += (((s.MovingLights && !lumn) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
 
         if (gentle)
         {
             float a = (float)(1 - Math.Exp(-dt / 0.07));
+            smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1);
+            pulse = smoothedPulse;
+        }
+        else if (lumn)
+        {
+            // Lumn always breathes in over ~45 ms so the wide wash swells instead of flashing.
+            float a = (float)(1 - Math.Exp(-dt / 0.045));
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1);
             pulse = smoothedPulse;
         }
@@ -355,8 +412,9 @@ sealed class LightEngine
             Accent = accent,
             Streaks = streaks,
             Drop = drop,
-            EqAmount = eqAmount * (extreme ? 1 : 0.5f + 0.5f * punch),
+            EqAmount = lumn ? 0 : eqAmount * (extreme ? 1 : 0.5f + 0.5f * punch),
             Quality = s.Quality.Level(),
+            Lumn = lumn,
         };
         Array.Copy(eq, f.Eq, 24);
         // Photosensitivity: never more than three flashes a second (WCAG 2.3.1).
@@ -368,7 +426,7 @@ sealed class LightEngine
         bool breathing = !HearingMusic && mode != AnimationMode.Still && !reduceMotion && rest < 1;
         bool settling = eqAmount > 0.003f || kick > 0.003f || drop > 0.01f || pulse > 0.003f || accent > 0.003f
             || (!breathing && MathF.Abs(level - targetLevel) > 0.003f)
-            || MathF.Abs(streaks - (s.MovingLights ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
+            || MathF.Abs(streaks - ((s.MovingLights && !lumn) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1);
         double awakeUntil = BitConverter.Int64BitsToDouble(Interlocked.Read(ref awakeUntilBits));
         if (HearingMusic || fading || colorsMoving || settling || now < awakeUntil) WantedFrameRate = maxRate;
@@ -423,8 +481,29 @@ sealed class FlashGovernor
     bool started, suppressing;
     readonly List<(double time, float value)> recent = new();
 
+    static float Smooth(float a, float b, float x)
+    {
+        float t = Math.Clamp((x - a) / (b - a), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
     public static float Luminance(LightFrame f, float k = 1, float paletteLuminance = 1)
     {
+        if (f.Lumn)
+        {
+            float thr = 0.075f * (1 + 0.26f * f.Pulse * k + 0.05f * f.Level * k + 0.12f * f.Drop * k);
+            const float dl = 0.018f;
+            float cut = 1 - Smooth(0.86f, 1.42f, dl / thr);
+            float thin = MathF.Exp(-dl / (thr * 0.018f));
+            float wash = MathF.Exp(-MathF.Max(dl - thr * 0.056f, 0) / (thr * 0.071f));
+            float halo = 0.06f * MathF.Exp(-dl / (thr * 0.35f));
+            float profile = cut * (0.90f * thin + 1.85f * wash + halo);
+            float drv = 0.62f + 0.95f * f.Pulse * k + 0.16f * f.Level * k + 0.25f * f.Drop * k;
+            float lumnGain = profile * f.Intensity * drv * 1.90f;
+            float a = 0.98f * (1 - MathF.Exp(-lumnGain * 1.85f));
+            float v = MathF.Min(1 - MathF.Exp(-lumnGain * 1.8f), a);
+            return OKLab.Linear(v) * paletteLuminance;
+        }
         const float d = 0.3f;
         float beatSwell = 1 + 0.32f * f.Pulse * k + 0.07f * f.Level * k + 0.14f * f.Drop * k;
         float near = MathF.Exp(-d / (0.16f * beatSwell));

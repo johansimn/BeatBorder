@@ -34,7 +34,7 @@ struct Uniforms {
     float  drop;        // burst after a breakdown, 0..1
     float  eqAmount;    // how strongly the spectrum shapes the rim, 0..1
     float  proportionalAlbumColor;
-    float  pad1;
+    float  mode;         // 0 = neon rim, 1 = Lumn ambient wash
 };
 
 struct VOut {
@@ -142,16 +142,62 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
 
     // Beats swell the border outward and trigger a travelling pulse wave along the rim.
     float th = max(u.thickness * (1.0 + 0.32 * u.pulse + 0.07 * u.level + 0.14 * u.drop), 1.0);
-    if (d > th * 1.35) { return float4(0.0); }   // the strips are sized to this reach
+    bool lumn = u.mode > 0.5;
+    // Lumn has its own softer swell. Use one reach (not the neon `th` multiplied by another swell),
+    // and size the early exit to that reach so the strips never clip the wash.
+    float thr = max(u.thickness * (1.0 + 0.26 * u.pulse + 0.05 * u.level + 0.12 * u.drop), 1.0);
+    if (lumn) {
+        if (d > thr * 1.42) { return float4(0.0); }
+    } else if (d > th * 1.35) {
+        return float4(0.0);   // the strips are sized to this reach
+    }
 
-    float pos = rimPosition(px, u.size, th * 0.6);
+    float pos = rimPosition(px, u.size, (lumn ? thr : th) * 0.6);
 
     // Base band: the palette ring around the rim, slowly rotating.
     float3 col = paletteAt(lut, pos + u.phase);
 
+    int q = int(u.quality + 0.5);
+
+    // Lumn: a wide, soft ambient wash. The CPU builds a two-colour (60% / 40%) OKLab palette ring.
+    // A thin coloured rim stays lit all the way round, while a brighter, thicker wash chases
+    // counterclockwise inside it: three broad lobes (plus a faster six-lobe ripple) sweep around
+    // the rim, opening a flat full-colour plateau and wide halo where they pass and letting the
+    // wash thin out between them. Beats swell reach and drive brightness; colours migrate with
+    // the ring (u.phase) slightly faster than the lobes (u.travel).
+    if (lumn) {
+        float x = d / thr;
+        float cut = 1.0 - smoothstep(0.86, 1.42, x);
+        float thin = exp(-d / (thr * 0.018));
+        float w3 = cos(6.2831853 * 3.0 * (pos + u.travel));
+        float w6 = cos(6.2831853 * 6.0 * (pos + 1.25 * u.travel) + 0.8);
+        float lobe = clamp(0.5 + 0.40 * w3 + 0.15 * w6, 0.0, 1.0);
+        float washW = 1.85 * pow(lobe, 1.35);
+        float wash = exp(-max(d - thr * 0.056, 0.0) / (thr * 0.071));
+        float halo = 0.06 * exp(-d / (thr * 0.35));
+        float profile = cut * (0.90 * thin + washW * wash + halo);
+        if (profile < 0.0008) { return float4(0.0); }
+        float drive = 0.62 + 0.95 * u.pulse + 0.16 * u.level + 0.25 * u.drop;
+        float g = profile * u.intensity * drive * 1.90;
+        float a = clamp(0.98 * (1.0 - exp(-g * 1.85)), 0.0, 1.0);
+        // Keep premultiplied colour within alpha (Windows clamps the same way).
+        float gain = min(1.0 - exp(-g * 1.8), a);
+        float3 rgb = clamp(col, 0.0, 1.0) * gain;
+        if (u.linearOut > 0.5) {
+            float linGain = toLinear(float3(gain)).r;
+            float boost = 1.0 + (min(u.edr, 2.2) - 1.0) * clamp(profile * (0.65 + 0.35 * u.pulse), 0.0, 1.0);
+            rgb = toLinear(clamp(col, 0.0, 1.0)) * linGain * boost;
+        } else if (q < 2) {
+            float2 r = hash2(uint2(px) + uint2(uint(u.frameIndex) * 7919u, uint(u.frameIndex) * 104729u));
+            float n = (r.x + r.y - 1.0) / 255.0;
+            a = clamp(a + n, 0.0, 1.0);
+            rgb = clamp(clamp(col, 0.0, 1.0) * gain + n, 0.0, a);
+        }
+        return float4(rgb, a);
+    }
+
     // Travelling lights: comets (2, 3 or 4 by quality), each carrying one of the palette's colours,
     // chasing each other around the screen.
-    int q = int(u.quality + 0.5);
     int count = q + 2;
     float lights = 0.0;
     float3 lightCol = float3(0.0);

@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace BeatBorder;
 
-public enum AnimationMode { MusicSync, Flow, Idle, Still }
+public enum AnimationMode { MusicSync, Lumn, Flow, Idle, Still }
 public enum ColorStyle { TrueMatch, Vibrant }
 public enum ColorSource { Album, Custom, Sunset, Ocean, Neon, Aurora, Mono }
 public enum Quality { Low, Normal, Extreme }
@@ -19,6 +19,7 @@ static class Names
     public static string Title(this AnimationMode m) => m switch
     {
         AnimationMode.MusicSync => "Music Sync",
+        AnimationMode.Lumn => "Lumn",
         AnimationMode.Flow => "Flow",
         AnimationMode.Idle => "Calm",
         _ => "Still",
@@ -27,21 +28,27 @@ static class Names
     public static string Subtitle(this AnimationMode m) => m switch
     {
         AnimationMode.MusicSync => "Pulses with the beat of what's playing",
+        AnimationMode.Lumn => "Wide, soft album-color wash that swells to the beat",
         AnimationMode.Flow => "Colors drift around the screen",
         AnimationMode.Idle => "Slow, gentle breathing",
         _ => "A steady glow",
     };
 
+    /// Modes that listen to the music for beats (and need audio access).
+    public static bool NeedsBeat(this AnimationMode m) => m == AnimationMode.MusicSync || m == AnimationMode.Lumn;
+
     /// Laps per second of the travelling lights.
     public static double TravelSpeed(this AnimationMode m) => m switch
     {
-        AnimationMode.MusicSync => 0.045, AnimationMode.Flow => 0.07, AnimationMode.Idle => 0.02, _ => 0,
+        AnimationMode.MusicSync => 0.045, AnimationMode.Lumn => 0.40, AnimationMode.Flow => 0.07,
+        AnimationMode.Idle => 0.02, _ => 0,
     };
 
     /// Revolutions of the colour gradient around the screen per second.
     public static double FlowSpeed(this AnimationMode m) => m switch
     {
-        AnimationMode.MusicSync => 0.035, AnimationMode.Flow => 0.06, AnimationMode.Idle => 0.012, _ => 0,
+        AnimationMode.MusicSync => 0.035, AnimationMode.Lumn => 0.47, AnimationMode.Flow => 0.06,
+        AnimationMode.Idle => 0.012, _ => 0,
     };
 
     public static string Title(this ColorStyle s) => s == ColorStyle.TrueMatch ? "True Match" : "Vibrant";

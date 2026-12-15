@@ -16,6 +16,8 @@ sealed class RimRaster
 {
     public readonly int W, H, Depth;
     public readonly float LaidOutThickness;
+    public readonly AnimationMode Mode;
+    readonly bool lumn;
     readonly int perimeter;
     readonly float thickness0;
     public readonly (int x, int y, int w, int h)[] Strips;
@@ -31,6 +33,8 @@ sealed class RimRaster
     const float CurveScale = 256f;
     static readonly byte[] alphaCurve = new byte[CurveSize];
     static readonly float[] gainCurve = new float[CurveSize];
+    static readonly byte[] lumnAlphaCurve = new byte[CurveSize];
+    static readonly float[] lumnGainCurve = new float[CurveSize];
 
     static RimRaster()
     {
@@ -39,15 +43,25 @@ sealed class RimRaster
             float g = i / CurveScale;
             alphaCurve[i] = (byte)Math.Clamp(MathF.Round(0.96f * (1 - MathF.Exp(-g * 1.75f)) * 255), 0, 255);
             gainCurve[i] = 0.95f * (1 - MathF.Exp(-g * 1.62f));
+            // Lumn's own curves (Shader.swift): 0.98 alpha, 1.0 gain, clamped to alpha so the
+            // premultiplied colour never exceeds it.
+            float la = 0.98f * (1 - MathF.Exp(-g * 1.85f));
+            lumnAlphaCurve[i] = (byte)Math.Clamp(MathF.Round(la * 255), 0, 255);
+            lumnGainCurve[i] = MathF.Min(1 - MathF.Exp(-g * 1.8f), la);
         }
     }
 
-    public RimRaster(int width, int height, float scale, float thicknessPoints)
+    public RimRaster(int width, int height, float scale, float thicknessPoints, AnimationMode mode = AnimationMode.MusicSync)
     {
         W = Math.Max(width, 4); H = Math.Max(height, 4);
         LaidOutThickness = thicknessPoints;
-        thickness0 = thicknessPoints * scale;
-        Depth = (int)Math.Max(1, Math.Min(MathF.Ceiling(thickness0 * 1.55f * 1.35f) + 2, Math.Min(W, H) / 2));
+        Mode = mode;
+        lumn = mode == AnimationMode.Lumn;
+        // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
+        // (pulse + level + drop) and fades out by 1.42× its swelled reach. The strip must cover
+        // the full worst-case depth so the wash never hits a clipped edge.
+        thickness0 = thicknessPoints * scale * (lumn ? 1.5f : 1f);
+        Depth = (int)Math.Max(1, Math.Min(MathF.Ceiling(thickness0 * (lumn ? 1.42f * 1.43f : 1.55f * 1.35f)) + 2, Math.Min(W, H) / 2));
         perimeter = 2 * (W + H);
         colR = new float[perimeter]; colG = new float[perimeter]; colB = new float[perimeter];
         kTube = new float[perimeter]; kNear = new float[perimeter]; drive = new float[perimeter];
@@ -128,20 +142,38 @@ sealed class RimRaster
 
     void PrepareRows(LightFrame f)
     {
-        float th = Math.Max(thickness0 * (1 + 0.32f * f.Pulse + 0.07f * f.Level + 0.14f * f.Drop), 1);
-        float tubeW = Math.Max(th * 0.055f, 1.5f);
         int q = f.Quality;
         maxRow = 0;
+        if (f.Lumn)
+        {
+            // Lumn's three radial bases: a thin always-lit rim, a plateau-and-shoulder wash core
+            // (weighted around the rim by the travelling lobes), and a constant faint wide halo.
+            float th = Math.Max(thickness0 * (1 + 0.26f * f.Pulse + 0.05f * f.Level + 0.12f * f.Drop), 1);
+            for (int k = 0; k <= Depth; k++)
+            {
+                float d = k + 0.5f;
+                if (d > th * 1.42f) { tube[k] = 0; near[k] = 0; hazeBloom[k] = 0; continue; }
+                maxRow = k + 1;
+                float x = d / th;
+                float cut = 1 - ColorMath.Smoothstep(0.86f, 1.42f, x);
+                tube[k] = MathF.Exp(-d / (th * 0.018f)) * cut;
+                near[k] = MathF.Exp(-MathF.Max(d - th * 0.056f, 0) / (th * 0.071f)) * cut;
+                hazeBloom[k] = 0.06f * MathF.Exp(-d / (th * 0.35f)) * cut;
+            }
+            return;
+        }
+        float th2 = Math.Max(thickness0 * (1 + 0.32f * f.Pulse + 0.07f * f.Level + 0.14f * f.Drop), 1);
+        float tubeW = Math.Max(th2 * 0.055f, 1.5f);
         for (int k = 0; k <= Depth; k++)
         {
             float d = k + 0.5f;
-            if (d > th * 1.35f) { tube[k] = 0; near[k] = 0; hazeBloom[k] = 0; continue; }
+            if (d > th2 * 1.35f) { tube[k] = 0; near[k] = 0; hazeBloom[k] = 0; continue; }
             maxRow = k + 1;
-            float x = d / th;
+            float x = d / th2;
             tube[k] = MathF.Exp(-(d / tubeW) * (d / tubeW));
-            near[k] = MathF.Exp(-d / (th * 0.16f)) * (1 - ColorMath.Smoothstep(1.0f, 1.35f, x));
-            float haze = MathF.Exp(-d / (th * 0.42f)) * (1 - ColorMath.Smoothstep(0.9f, 1.3f, x));
-            float bloom = q >= 1 ? MathF.Exp(-d / (th * 0.7f)) * (q == 2 ? 0.16f : 0.12f) * (1 - ColorMath.Smoothstep(0.85f, 1.3f, x)) : 0;
+            near[k] = MathF.Exp(-d / (th2 * 0.16f)) * (1 - ColorMath.Smoothstep(1.0f, 1.35f, x));
+            float haze = MathF.Exp(-d / (th2 * 0.42f)) * (1 - ColorMath.Smoothstep(0.9f, 1.3f, x));
+            float bloom = q >= 1 ? MathF.Exp(-d / (th2 * 0.7f)) * (q == 2 ? 0.16f : 0.12f) * (1 - ColorMath.Smoothstep(0.85f, 1.3f, x)) : 0;
             hazeBloom[k] = haze * 0.30f + bloom;
         }
     }
@@ -169,6 +201,33 @@ sealed class RimRaster
     {
         var lut = f.Lut;
         if (lut.Length == 0) return;
+        if (f.Lumn)
+        {
+            // Lumn: the ring already holds the two-colour 60/40 gradient. The thin rim stays at
+            // 0.90 everywhere; the plateau wash core is weighted by three travelling lobes (plus
+            // a faster six-lobe ripple) chasing counterclockwise around the rim via f.Travel.
+            float intensityL = f.Intensity;
+            float beatDrive = intensityL * (0.62f + 0.95f * f.Pulse + 0.16f * f.Level + 0.25f * f.Drop) * 1.90f * CurveScale;
+            const float twoPiL = 2 * MathF.PI;
+            Parallel.For(0, 4, part =>
+            {
+                int from = perimeter * part / 4, to = perimeter * (part + 1) / 4;
+                for (int i = from; i < to; i++)
+                {
+                    float pos = (i + 0.5f) / perimeter;
+                    var rgb = LutAt(lut, pos + f.Phase).Srgb;
+                    colR[i] = rgb.X * 255; colG[i] = rgb.Y * 255; colB[i] = rgb.Z * 255;
+                    float w3 = MathF.Cos(twoPiL * 3f * (pos + f.Travel));
+                    float w6 = MathF.Cos(twoPiL * 6f * (pos + 1.25f * f.Travel) + 0.8f);
+                    float lobe = Math.Clamp(0.5f + 0.40f * w3 + 0.15f * w6, 0f, 1f);
+                    float washW = 1.85f * MathF.Pow(lobe, 1.35f);
+                    kTube[i] = 0.90f;
+                    kNear[i] = washW;
+                    drive[i] = beatDrive;
+                }
+            });
+            return;
+        }
         int count = Math.Clamp(f.Quality, 0, 2) + 2;
         for (int k = 0; k < count; k++) lightLabs[k] = LutAt(lut, (float)k / count + 0.17f);
         float bottomCentre = (W + H + 0.5f * W) / (2f * (W + H));
@@ -227,6 +286,8 @@ sealed class RimRaster
         var kT = kTube; var kN = kNear; var dr = drive;
         var cr = colR; var cg = colG; var cb = colB;
         var pIdx = pIndex[s]; var rIdx = rowIndex[s];
+        var aCurve = lumn ? lumnAlphaCurve : alphaCurve;
+        var gCurve = lumn ? lumnGainCurve : gainCurve;
         int parts = Math.Clamp(Environment.ProcessorCount, 1, 8);
         Parallel.For(0, parts, part =>
         {
@@ -242,9 +303,9 @@ sealed class RimRaster
                     int p = pIdx[k];
                     float g = (tb[r] * kT[p] + nr[r] * kN[p] + hb[r]) * dr[p];
                     int gi = g >= CurveSize - 1 ? CurveSize - 1 : (int)g;
-                    uint a = alphaCurve[gi];
+                    uint a = aCurve[gi];
                     if (a == 0) { dst[k] = 0; continue; }
-                    float gain = gainCurve[gi];
+                    float gain = gCurve[gi];
                     uint R = (uint)(cr[p] * gain + 0.5f), G = (uint)(cg[p] * gain + 0.5f), B = (uint)(cb[p] * gain + 0.5f);
                     if (R > a) R = a;
                     if (G > a) G = a;

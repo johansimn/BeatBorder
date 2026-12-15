@@ -19,6 +19,7 @@ struct LightFrame {
     var drop: Float = 0       // burst after a breakdown, 0..1
     var eqAmount: Float = 0   // how strongly the spectrum shapes the rim, 0..1
     var eq = [Float](repeating: 0, count: 24)   // smoothed spectrum bands, 0..1
+    var lumn = false           // render the wide, soft two-color ambient wash
 }
 
 /// Owns the animation state (gradient rotation, palette crossfades, beat envelope) so that every
@@ -35,6 +36,7 @@ final class LightEngine {
 
     private var targetColors: [SIMD3<Float>] = []
     private var albumPalette: [Palette.Region] = []
+    private var ringMode = AnimationMode.musicSync
     private(set) var balancesAlbumColors = false
     private var lutTarget: [OKLab] = []
     private var lutNow: [OKLab] = []
@@ -152,18 +154,46 @@ final class LightEngine {
         var p = palette.map(\.p3)
         if p.isEmpty { p = LightEngine.fallbackPalette.map(\.p3) }
         if p.count > 6 { p = Array(p.prefix(6)) }
-        guard balancesAlbumColors || p != targetColors else { return }
+        guard balancesAlbumColors || p != targetColors || ringMode != Settings.shared.render.mode else { return }
         balancesAlbumColors = false
         albumPalette = []
         targetColors = p
-        setRing(Self.ring(p))
+        ringMode = Settings.shared.render.mode
+        setRing(currentRing())
     }
 
     func setAlbumPalette(_ palette: [Palette.Region]) {
-        guard !palette.isEmpty, !balancesAlbumColors || palette != albumPalette else { return }
+        guard !palette.isEmpty,
+              !balancesAlbumColors || palette != albumPalette || ringMode != Settings.shared.render.mode else { return }
         balancesAlbumColors = true
         albumPalette = palette
-        setRing(Palette.ring(palette, count: Self.lutSize))
+        ringMode = Settings.shared.render.mode
+        setRing(currentRing())
+    }
+
+    /// The palette ring for the current animation mode and colour source.
+    private func currentRing() -> [OKLab] {
+        let labs = balancesAlbumColors
+            ? albumPalette.map(\.lab)
+            : targetColors.map { OKLab(displayP3: $0) }
+        if ringMode == .lumn { return Self.lumnRing(labs) }
+        if balancesAlbumColors { return Palette.ring(albumPalette, count: Self.lutSize) }
+        return Self.ring(targetColors)
+    }
+
+    /// Lumn's two-colour gradient: the primary colour holds 60% of the rim and the secondary 40%,
+    /// with short perceptual OKLab transitions at the two boundaries. Smooth all the way around,
+    /// including the wrap at the top-left corner.
+    private static func lumnRing(_ labs: [OKLab]) -> [OKLab] {
+        let primary = labs.first ?? OKLab(displayP3: SIMD3(0.5, 0.4, 1))
+        let secondary = labs.count > 1 ? labs[1] : primary
+        return (0..<lutSize).map { i in
+            let f = Float(i) / Float(lutSize)
+            let d = min(f, 1 - f)                 // 0 at the primary centre, 0.5 opposite
+            let x = max(0, min((d - 0.26) / 0.08, 1))
+            let s = x * x * (3 - 2 * x)           // primary 0..26%, blend 8%, secondary 32%+
+            return primary.mix(secondary, s)
+        }
     }
 
     private func setRing(_ ring: [OKLab]) {
@@ -198,6 +228,13 @@ final class LightEngine {
 
         let s = Settings.shared.render
         let mode = s.mode
+        let lumn = mode == .lumn
+        // Switching between the neon and Lumn looks builds the matching staircase-free palette ring
+        // (the crossfade above blends it in OKLab like a song change).
+        if mode != ringMode {
+            ringMode = mode
+            setRing(currentRing())
+        }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if now - dimFlashingChecked > 1 {
             dimFlashingChecked = now
@@ -240,7 +277,7 @@ final class LightEngine {
         var pulse: Float = 0
         var accent: Float = 0
         var targetLevel: Float = 0
-        hearingMusic = mode == .musicSync && now - beat.lastSoundTime < 1.0
+        hearingMusic = mode.needsBeat && now - beat.lastSoundTime < 1.0
         if !hearingMusic { tempo = 0 }
 
         if hearingMusic {
@@ -251,7 +288,9 @@ final class LightEngine {
             let ahead = 0.5 * min(dt, 1.0 / 30)
             let baseDecay: Float = extreme ? 0.085 + 0.045 * punch : 0.11 + 0.055 * punch
             let activePeriod = beat.tempoConfidence > 0.45 && beat.period > 0.25 ? beat.period : tempo
-            let decay = activePeriod > 0 ? min(baseDecay, Float(min(0.24, max(0.08, activePeriod * 0.32)))) : baseDecay
+            var decay = activePeriod > 0 ? min(baseDecay, Float(min(0.24, max(0.08, activePeriod * 0.32)))) : baseDecay
+            // The wide wash swells and releases a little more slowly than a neon flash.
+            if lumn { decay = min(0.26, max(0.12, decay * 1.3)) }
 
             // Tempo grid. In songs that really have a kick on (nearly) every beat, the grid owns the
             // pulse: it fires exactly on the beat instead of waiting for the detector, which always
@@ -312,22 +351,23 @@ final class LightEngine {
             }
 
             tempo = beat.tempoConfidence > 0.45 && beat.period > 0.25 ? beat.period : 0
-            if let a = beat.accents.latest(before: t), t - a.time < 0.6 {
+            if !lumn, let a = beat.accents.latest(before: t), t - a.time < 0.6 {
                 accent = a.strength * exp(-Float(t - a.time) / 0.11)
             }
             targetLevel = 0.5 * beat.breath + 0.5 * beat.level * beat.level
 
-            // Equalizer: fast rise, quick fall, so the rim dances with the spectrum.
-            // Extreme follows the spectrum almost instantly and adds a flash wherever a band jumps
-            // (a sudden hit lights up its own stretch of the rim).
-            let up = Float(1 - exp(-dt / (extreme ? 0.008 : 0.02)))
-            let down = Float(1 - exp(-dt / (extreme ? 0.09 : 0.14)))
-            let slow = Float(1 - exp(-dt / 0.25))
-            for i in 0..<24 {
-                var v = beat.bands[i].isFinite ? beat.bands[i] : 0
-                eqSlow[i] += (v - eqSlow[i]) * slow
-                if extreme && !gentle { v = min(v + 1.2 * max(v - eqSlow[i], 0), 1) }
-                eq[i] += (v - eq[i]) * (v > eq[i] ? up : down)
+            // Equalizer: fast rise, quick fall, so the rim dances with the spectrum. Lumn's wash does
+            // not use per-band EQ, so skip 24 smoothed followers and their FFT reads there.
+            if !lumn {
+                let up = Float(1 - exp(-dt / (extreme ? 0.008 : 0.02)))
+                let down = Float(1 - exp(-dt / (extreme ? 0.09 : 0.14)))
+                let slow = Float(1 - exp(-dt / 0.25))
+                for i in 0..<24 {
+                    var v = beat.bands[i].isFinite ? beat.bands[i] : 0
+                    eqSlow[i] += (v - eqSlow[i]) * slow
+                    if extreme && !gentle { v = min(v + 1.2 * max(v - eqSlow[i], 0), 1) }
+                    eq[i] += (v - eq[i]) * (v > eq[i] ? up : down)
+                }
             }
 
             // Drops: real loudness (not the peak-relative level) jumping 4 dB or more above the last
@@ -352,23 +392,26 @@ final class LightEngine {
 
         // Music Sync with nothing playing: after a while the light settles into a still glow and
         // stops drawing entirely (the first sound wakes it, see OverlayController).
-        let resting = mode == .musicSync && !hearingMusic && now - lastMusic > 8
+        let resting = mode.needsBeat && !hearingMusic && now - lastMusic > 8
         rest += ((resting ? 1 : 0) - rest) * Float(1 - exp(-dt / (resting ? 0.8 : 0.15)))
         if resting, rest > 0.995 { rest = 1 }
         if !resting, rest < 0.005 { rest = 0 }
         targetLevel += (0.22 - targetLevel) * rest
         let motion = Double(1 - rest)
 
-        if !hearingMusic {
+        if !hearingMusic || lumn {
             let fall = Float(1 - exp(-dt / 0.3))
             for i in 0..<24 { eq[i] -= eq[i] * fall; eqSlow[i] -= eqSlow[i] * fall }
-            musicSince = -1
+            if lumn { eqAmount = 0 }
+            if !hearingMusic { musicSince = -1 }
         }
         drop *= Float(exp(-dt / 1.2))
         // Follow sound actually being there right now, so a pause doesn't leave the rim dimmed by an
         // empty spectrum for a second.
         let sounding = hearingMusic && now - beat.lastSoundTime < 0.15
-        eqAmount += ((s.equalizer && sounding ? 1 : 0) - eqAmount) * Float(1 - exp(-dt / (sounding ? 0.5 : 0.12)))
+        if !lumn {
+            eqAmount += ((s.equalizer && sounding ? 1 : 0) - eqAmount) * Float(1 - exp(-dt / (sounding ? 0.5 : 0.12)))
+        }
         if eqAmount < 0.001 { eqAmount = 0 }
         colorStep += (colorStepTarget - colorStep) * (1 - exp(-dt / 0.12))
         if colorStepTarget > 1000 { colorStepTarget -= 1000; colorStep -= 1000 }
@@ -378,25 +421,31 @@ final class LightEngine {
         kick *= Float(exp(-dt / 0.35))
         if kick < 0.001 { kick = 0 }
 
-        let speed = reduceMotion ? 0 : (mode.flowSpeed + Double(kick) * 0.15) * motion
+        let speed = reduceMotion ? 0 : (mode.flowSpeed + Double(kick) * (lumn ? 0.08 : 0.15)) * motion
         phase = (phase + dt * speed).truncatingRemainder(dividingBy: 1)
-        // The travelling lights get a burst of speed on every kick.
-        // With a known tempo the lights travel a fixed stretch of the rim per beat, so their motion
-        // locks to the groove; kicks still give them a shove.
-        let baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.travelSpeed
-        let travelSpeed = reduceMotion ? 0 : (baseTravel + Double(kick) * 0.5 + Double(drop) * 0.5) * motion
-        travel = (travel + dt * travelSpeed).truncatingRemainder(dividingBy: 1)
-        streaks += ((s.movingLights ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
-        // In Extreme with a confident tempo the flow is locked to it: the shader's main ripple runs at
-        // 0.9 cycles per clock second, so this rate passes one ripple every two beats. Otherwise busy
-        // hi-hats speed the flow up and quiet passages calm it.
-        let highs = (eq[16..<24].reduce(0, +)) / 8
-        let flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : Double(1 + 1.8 * highs * eqAmount)
-        if mode != .still && !reduceMotion { clock += dt * flowRate * motion }
+        // The travelling lights get a burst of speed on every kick. Lumn has no comets, but its
+        // travelling glow lobes use `travel`; skip the neon flow clock there.
+        if lumn {
+            let travelSpeed = reduceMotion ? 0 : (mode.travelSpeed + Double(kick) * 0.20 + Double(drop) * 0.15) * motion
+            travel = (travel + dt * travelSpeed).truncatingRemainder(dividingBy: 1)
+        } else {
+            let baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.travelSpeed
+            let travelSpeed = reduceMotion ? 0 : (baseTravel + Double(kick) * 0.5 + Double(drop) * 0.5) * motion
+            travel = (travel + dt * travelSpeed).truncatingRemainder(dividingBy: 1)
+            let highs = (eq[16..<24].reduce(0, +)) / 8
+            let flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : Double(1 + 1.8 * highs * eqAmount)
+            if mode != .still && !reduceMotion { clock += dt * flowRate * motion }
+        }
+        streaks += (((s.movingLights && !lumn) ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
 
-        // Reduce Flashing: beats swell in over ~70 ms instead of striking.
+        // Reduce Flashing: beats swell in over ~70 ms instead of striking. Lumn always uses a
+        // softer ~45 ms swell so its wide ambient wash breathes with the beat instead of flashing.
         if gentle {
             let a = Float(1 - exp(-dt / 0.07))
+            smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1)
+            pulse = smoothedPulse
+        } else if lumn {
+            let a = Float(1 - exp(-dt / 0.045))
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1)
             pulse = smoothedPulse
         } else {
@@ -416,8 +465,9 @@ final class LightEngine {
             accent: accent,
             streaks: streaks,
             drop: drop,
-            eqAmount: eqAmount * (extreme ? 1 : 0.5 + 0.5 * punch),
-            eq: eq
+            eqAmount: lumn ? 0 : eqAmount * (extreme ? 1 : 0.5 + 0.5 * punch),
+            eq: eq,
+            lumn: lumn
         )
         // Photosensitivity: never more than three flashes a second (WCAG 2.3.1), and much gentler
         // changes when asked for.
@@ -432,7 +482,7 @@ final class LightEngine {
         let breathing = !hearingMusic && mode != .still && !reduceMotion && rest < 1
         let settling = eqAmount > 0.003 || kick > 0.003 || drop > 0.01 || pulse > 0.003 || accent > 0.003
             || (!breathing && abs(level - targetLevel) > 0.003)
-            || abs(streaks - (s.movingLights ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
+            || abs(streaks - ((s.movingLights && !lumn) ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1)
         if hearingMusic || fading || colorsMoving || settling || now < awakeUntil {
             wantedFrameRate = maxRate
@@ -470,6 +520,22 @@ struct FlashGovernor {
 
     /// Estimated relative luminance of the rim for `f` with the dynamic parts scaled by `k`.
     static func luminance(_ f: LightFrame, k: Float = 1, paletteLuminance: Float = 1) -> Float {
+        if f.lumn {
+            // Worst-case bright Lumn lobe, sampled in the wash shoulder (1.8% of the width in,
+            // against a typical 7.5% thickness) where the travelling lobes and beat swell act.
+            let thr = 0.075 * (1 + 0.26 * f.pulse * k + 0.05 * f.level * k + 0.12 * f.drop * k)
+            let d: Float = 0.018
+            let cut = 1 - smoothstep(0.86, 1.42, d / thr)
+            let thin = exp(-d / (thr * 0.018))
+            let wash = exp(-max(d - thr * 0.056, 0) / (thr * 0.071))
+            let halo = 0.06 * exp(-d / (thr * 0.35))
+            let profile = cut * (0.90 * thin + 1.85 * wash + halo)
+            let drive = 0.62 + 0.95 * f.pulse * k + 0.16 * f.level * k + 0.25 * f.drop * k
+            let g = profile * f.intensity * drive * 1.90
+            let a = 0.98 * (1 - exp(-g * 1.85))
+            let v = min(1 - exp(-g * 1.8), a)
+            return OKLab.linear(v) * paletteLuminance
+        }
         let d: Float = 0.3                      // distance from the edge, in widths
         let beatSwell = 1 + 0.32 * f.pulse * k + 0.07 * f.level * k + 0.14 * f.drop * k
         let near = exp(-d / (0.16 * beatSwell))
@@ -484,6 +550,11 @@ struct FlashGovernor {
         let g = (near * 0.78 * beatWave * eqGain + haze * 0.30 + bloom) * f.intensity * drive
         let v = 0.95 * (1 - exp(-g * 1.62))
         return OKLab.linear(v) * paletteLuminance
+    }
+
+    private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let t = max(0, min((x - edge0) / (edge1 - edge0), 1))
+        return t * t * (3 - 2 * t)
     }
 
     private static func scale(_ f: inout LightFrame, under cap: Float, weight: Float) {
