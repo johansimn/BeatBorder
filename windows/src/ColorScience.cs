@@ -1,7 +1,7 @@
 using System;
 using System.Numerics;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// OKLab / OKLCh (Björn Ottosson's perceptual colour space), ported from the Mac app's
 /// ColorScience.swift. Windows desktops are sRGB, so every gamut here is sRGB.

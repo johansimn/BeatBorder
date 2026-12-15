@@ -6,7 +6,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using System.Numerics;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// Turns album art into the light around the screen. A port of the Mac app's Palette.swift:
 /// the cover is clustered in OKLab into its real colour regions, weighted by size, then shaped for

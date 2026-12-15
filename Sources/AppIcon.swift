@@ -1,6 +1,6 @@
 import AppKit
 
-/// Draws Rimshot's icons in code: the menu bar template image and the Dock / app icon, each in an
+/// Draws BeatBorder's icons in code: the menu bar template image and the Dock / app icon, each in an
 /// on and an off state. `tools/make-icon/main.swift` uses `dockImage` to produce AppIcon.icns at build time.
 enum AppIcon {
     /// 18 pt template image: a screen outline that's lit (thick, with an inner glow line) when on and
@@ -26,7 +26,7 @@ enum AppIcon {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = on ? "Rimshot on" : "Rimshot off"
+        image.accessibilityDescription = on ? "BeatBorder on" : "BeatBorder off"
         return image
     }
 

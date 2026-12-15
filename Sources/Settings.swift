@@ -170,7 +170,7 @@ struct RenderSettings {
 /// UserDefaults-backed settings. Every change posts `Settings.didChange`.
 final class Settings {
     static let shared = Settings()
-    static let didChange = Notification.Name("RimshotSettingsDidChange")
+    static let didChange = Notification.Name("BeatBorderSettingsDidChange")
 
     private let d = UserDefaults.standard
 
@@ -324,7 +324,7 @@ final class Settings {
 
     /// Preferences from an earlier version exist (so permissions were granted back then).
     var hasEarlierPreferences: Bool {
-        let domain = d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "local.rimshot.app") ?? [:]
+        let domain = d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "local.beatborder.app") ?? [:]
         return !Set(domain.keys).isDisjoint(with: ["mode", "colorSource", "intensity", "thickness", "sensitivity",
                                                    "quality", "enabled", "showInDock", "miniPlayer", "syncOffset"])
     }

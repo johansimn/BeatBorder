@@ -87,7 +87,7 @@ final class BeatState: @unchecked Sendable {
     static let shared = BeatState()
     /// Posted on the main queue when sound returns after a silence, so a renderer that stopped
     /// drawing while nothing played can wake up at once.
-    static let soundDidStart = Notification.Name("RimshotSoundDidStart")
+    static let soundDidStart = Notification.Name("BeatBorderSoundDidStart")
 
     private let lock = OSAllocatedUnfairLock(initialState: BeatSnapshot())
 

@@ -9,11 +9,11 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>Rimshot</AssemblyName>
-    <RootNamespace>Rimshot</RootNamespace>
+    <AssemblyName>BeatBorder</AssemblyName>
+    <RootNamespace>BeatBorder</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>Rimshot.ico</ApplicationIcon>
-    <Product>Rimshot</Product>
+    <ApplicationIcon>BeatBorder.ico</ApplicationIcon>
+    <Product>BeatBorder</Product>
     <Description>A neon rim light around your screen that follows your music.</Description>
     <Version>1.2.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>

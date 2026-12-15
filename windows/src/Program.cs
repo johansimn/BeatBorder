@@ -2,16 +2,16 @@ using System;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 static class Program
 {
     [STAThread]
     static void Main()
     {
-        // One Rimshot at a time. Opening it again turns the running one's light on.
-        using var turnOn = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\RimshotTurnOn");
-        using var single = new Mutex(true, @"Local\RimshotRimLight", out bool first);
+        // One BeatBorder at a time. Opening it again turns the running one's light on.
+        using var turnOn = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\BeatBorderTurnOn");
+        using var single = new Mutex(true, @"Local\BeatBorderRimLight", out bool first);
         if (!first)
         {
             turnOn.Set();
@@ -24,7 +24,7 @@ static class Program
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Log.Write($"Rimshot {Application.ProductVersion} starting on Windows {Environment.OSVersion.Version}");
+        Log.Write($"BeatBorder {Application.ProductVersion} starting on Windows {Environment.OSVersion.Version}");
         Application.Run(new TrayApp(turnOn));
         GC.KeepAlive(single);
     }

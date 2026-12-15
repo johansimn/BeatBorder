@@ -3,7 +3,7 @@ import AudioToolbox
 import CoreAudio
 import QuartzCore
 
-// Offline bench for Rimshot's beat path: feeds synthetic songs and Apple Loops into the app's real
+// Offline bench for BeatBorder's beat path: feeds synthetic songs and Apple Loops into the app's real
 // BeatDetector (Sources/BeatDetector.swift) in 512-frame interleaved stereo buffers with host
 // timestamps, exactly like the tap's IO block, and runs the app's real LightEngine at the display
 // rate to see when the light actually flashes. No audio permission or Spotify needed.
@@ -280,7 +280,7 @@ func report(_ tr: Track) -> Summary {
 
 let args = CommandLine.arguments
 let mode = args.count > 1 && !args[1].hasPrefix("-") ? args[1] : "synth"
-print("Rimshot beatbench: quality \(quality.rawValue) (hop \(hopSize), \(Int(fps)) fps), Beat Punch \(Settings.shared.sensitivity), reduce flashing \(Settings.shared.reduceFlashing)")
+print("BeatBorder beatbench: quality \(quality.rawValue) (hop \(hopSize), \(Int(fps)) fps), Beat Punch \(Settings.shared.sensitivity), reduce flashing \(Settings.shared.reduceFlashing)")
 
 MainActor.assumeIsolated {
     let tracks = genres()

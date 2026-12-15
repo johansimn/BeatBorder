@@ -26,8 +26,8 @@ final class MusicAudioTap: @unchecked Sendable {
 
     static let bundleIDs = PlayerKind.allCases.flatMap(\.audioBundleIDs)
 
-    private let control = DispatchQueue(label: "local.rimshot.tap-control")
-    private let io = DispatchQueue(label: "local.rimshot.tap-io", qos: .userInteractive)
+    private let control = DispatchQueue(label: "local.beatborder.tap-control")
+    private let io = DispatchQueue(label: "local.beatborder.tap-io", qos: .userInteractive)
     private let detector = BeatDetector()
     private let state = OSAllocatedUnfairLock(initialState: Status.off)
     private let ioStats = OSAllocatedUnfairLock(initialState: IOStats())
@@ -171,7 +171,7 @@ final class MusicAudioTap: @unchecked Sendable {
     }
 
     private lazy var debugFile: FileHandle? = {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Rimshot")
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/BeatBorder")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("onsets.csv")
         FileManager.default.createFile(atPath: url.path, contents: Data("time,flux,threshold,ratio,high,beat,accent,period,confidence,phase\n".utf8))
@@ -179,7 +179,7 @@ final class MusicAudioTap: @unchecked Sendable {
         return try? FileHandle(forWritingTo: url)
     }()
 
-    /// Appends the detector's captured features (never audio) to ~/Library/Logs/Rimshot/onsets.csv.
+    /// Appends the detector's captured features (never audio) to ~/Library/Logs/BeatBorder/onsets.csv.
     private func writeDebugRows() {
         let rows = detector.drainDebugRows()
         guard !rows.isEmpty, let file = debugFile else { return }
@@ -419,7 +419,7 @@ final class MusicAudioTap: @unchecked Sendable {
         let desc = CATapDescription(stereoMixdownOfProcesses: playerProcessObjects())
         desc.bundleIDs = Self.bundleIDs
         desc.isProcessRestoreEnabled = true
-        desc.name = "Rimshot Beat Sync"
+        desc.name = "BeatBorder Beat Sync"
         desc.uuid = UUID()
         desc.isPrivate = true
         desc.muteBehavior = .unmuted
@@ -441,8 +441,8 @@ final class MusicAudioTap: @unchecked Sendable {
         // on a headset means the microphone (and AirPods dropping into call-quality audio).
         let output = try musicOutputDevice()
         var aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Rimshot Music Tap",
-            kAudioAggregateDeviceUIDKey: "local.rimshot.tap.\(UUID().uuidString)",
+            kAudioAggregateDeviceNameKey: "BeatBorder Music Tap",
+            kAudioAggregateDeviceUIDKey: "local.beatborder.tap.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: false,

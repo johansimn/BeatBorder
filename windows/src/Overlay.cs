@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// Shows the rim light. Each display gets four click-through, always-on-top layered windows, one
 /// per edge strip of its `RimRaster`, so only those pixels are drawn and composited. Everything runs
@@ -18,7 +18,7 @@ sealed class OverlayRenderer : IDisposable
     readonly List<MonitorRim> monitors = new();
     IntPtr screenDC;
     static Native.WndProc? wndProc;   // kept alive for the window class
-    const string ClassName = "RimshotRimStrip";
+    const string ClassName = "BeatBorderRimStrip";
     bool shown;
     bool captureHidden;
     double lastTopmost;
@@ -26,7 +26,7 @@ sealed class OverlayRenderer : IDisposable
     public OverlayRenderer(LightEngine engine)
     {
         this.engine = engine;
-        thread = new Thread(Run) { IsBackground = true, Name = "Rimshot render", Priority = ThreadPriority.AboveNormal };
+        thread = new Thread(Run) { IsBackground = true, Name = "BeatBorder render", Priority = ThreadPriority.AboveNormal };
     }
 
     public void Start() => thread.Start();
@@ -196,7 +196,7 @@ sealed class OverlayRenderer : IDisposable
                 var (x, y, w, h) = raster.Strips[s];
                 hwnd[s] = Native.CreateWindowEx(
                     Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE,
-                    ClassName, "Rimshot", Native.WS_POPUP, left + x, top + y, w, h,
+                    ClassName, "BeatBorder", Native.WS_POPUP, left + x, top + y, w, h,
                     IntPtr.Zero, IntPtr.Zero, Native.GetModuleHandle(null), IntPtr.Zero);
                 if (hwnd[s] == IntPtr.Zero) throw new InvalidOperationException("CreateWindowEx failed: " + Marshal.GetLastWin32Error());
                 var bmi = new Native.BITMAPINFOHEADER

@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// Realtime kick tracker, a line-for-line port of the Mac app's BeatDetector.swift. Fed mono
 /// samples on the capture thread; publishes beats, loudness and a slow "breathing" value into

@@ -9,7 +9,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// The tray icon and its menu, and the wiring between the music, the audio and the light. Clicking
 /// the icon turns the light on or off; right-clicking opens the menu, which is rebuilt each time.
@@ -33,10 +33,10 @@ sealed class TrayApp : ApplicationContext
         player = new NowPlayingMonitor(context);
         renderer = new OverlayRenderer(engine);
 
-        // Opening Rimshot always means "light on".
+        // Opening BeatBorder always means "light on".
         if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
 
-        icon.Text = "Rimshot";
+        icon.Text = "BeatBorder";
         icon.ContextMenuStrip = menu;
         icon.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) Toggle(); };
         menu.Opening += (_, e) => { Rebuild(); e.Cancel = false; };
@@ -55,7 +55,7 @@ sealed class TrayApp : ApplicationContext
         turnOnWait = ThreadPool.RegisterWaitForSingleObject(turnOn, (_, _) => ui.BeginInvoke(() =>
         {
             if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
-            icon.ShowBalloonTip(3000, "Rimshot is running", "Click the tray icon to turn the light on or off. Right-click it for options.", ToolTipIcon.None);
+            icon.ShowBalloonTip(3000, "BeatBorder is running", "Click the tray icon to turn the light on or off. Right-click it for options.", ToolTipIcon.None);
         }), null, -1, false);
 
         SettingsChanged();
@@ -65,8 +65,8 @@ sealed class TrayApp : ApplicationContext
         if (!Settings.Current.WelcomeShown)
         {
             Settings.Update(s => s.WelcomeShown = true);
-            icon.ShowBalloonTip(8000, "Rimshot is on",
-                "Play something in Spotify or Apple Music. Click the Rimshot icon in the tray to turn the light on or off, right-click it for options. " +
+            icon.ShowBalloonTip(8000, "BeatBorder is on",
+                "Play something in Spotify or Apple Music. Click the BeatBorder icon in the tray to turn the light on or off, right-click it for options. " +
                 "(If you can't see it, it may be under the ^ arrow next to the clock.)", ToolTipIcon.None);
         }
     }
@@ -132,7 +132,7 @@ sealed class TrayApp : ApplicationContext
     {
         bool on = Settings.Current.Enabled;
         icon.Icon = on ? iconOn : iconOff;
-        icon.Text = on ? "Rimshot is on — click to turn off" : "Rimshot is off — click to turn on";
+        icon.Text = on ? "BeatBorder is on — click to turn off" : "BeatBorder is off — click to turn on";
     }
 
     // MARK: Menu
@@ -238,7 +238,7 @@ sealed class TrayApp : ApplicationContext
             : !s.Enabled ? "Beat Sync: off" : audio.Status;
         menu.Items.Add(new ToolStripMenuItem(status) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("Quit Rimshot", Quit));
+        menu.Items.Add(Item("Quit BeatBorder", Quit));
     }
 
     static ToolStripMenuItem Item(string text, Action run)
@@ -283,15 +283,15 @@ sealed class TrayApp : ApplicationContext
         get
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return key?.GetValue("Rimshot") is string;
+            return key?.GetValue("BeatBorder") is string;
         }
     }
 
     static void ToggleStartWithWindows()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
-        if (key.GetValue("Rimshot") is string) key.DeleteValue("Rimshot", false);
-        else if (Environment.ProcessPath is string path) key.SetValue("Rimshot", $"\"{path}\"");
+        if (key.GetValue("BeatBorder") is string) key.DeleteValue("BeatBorder", false);
+        else if (Environment.ProcessPath is string path) key.SetValue("BeatBorder", $"\"{path}\"");
     }
 
     void Quit()
@@ -350,7 +350,7 @@ sealed class TrayApp : ApplicationContext
         return p;
     }
 
-    /// The tray icon: a screen outline that glows in Rimshot's colours when the light is on.
+    /// The tray icon: a screen outline that glows in BeatBorder's colours when the light is on.
     static Icon MakeIcon(bool on)
     {
         const int size = 32;

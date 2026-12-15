@@ -64,7 +64,7 @@ final class SettingsModel: ObservableObject {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
             let alert = NSAlert()
-            alert.messageText = on ? "Rimshot couldn't be added to your login items" : "Rimshot couldn't be removed from your login items"
+            alert.messageText = on ? "BeatBorder couldn't be added to your login items" : "BeatBorder couldn't be removed from your login items"
             alert.informativeText = error.localizedDescription
             alert.addButton(withTitle: "OK")
             alert.addButton(withTitle: "Open Login Items Settings")
@@ -88,14 +88,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            w.title = "Rimshot Settings"
+            w.title = "BeatBorder Settings"
             w.isReleasedWhenClosed = false
             w.delegate = self
             let host = NSHostingView(rootView: SettingsView(model: model))
             w.contentView = host
             w.setContentSize(NSSize(width: 480, height: 640))
             w.center()
-            w.setFrameAutosaveName("RimshotSettings")
+            w.setFrameAutosaveName("BeatBorderSettings")
             window = w
         }
         model.setVisible(true)
@@ -231,7 +231,7 @@ private struct SettingsView: View {
                                                 set: { model.setLaunchAtLogin($0) }))
             .disabled(model.isTranslocated)
         if model.isTranslocated {
-            Text("Move Rimshot to your Applications folder to launch it at login.")
+            Text("Move BeatBorder to your Applications folder to launch it at login.")
                 .font(.caption).foregroundStyle(.secondary)
         } else if status == .requiresApproval {
             HStack {

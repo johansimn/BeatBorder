@@ -24,7 +24,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             button.target = self
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.setAccessibilityLabel("Rimshot")
+            button.setAccessibilityLabel("BeatBorder")
             button.setAccessibilityCustomActions([
                 NSAccessibilityCustomAction(name: "Show Menu") { [weak self] in self?.showMenu(); return true },
                 NSAccessibilityCustomAction(name: "Turn Light On or Off") { Settings.shared.enabled.toggle(); return true },
@@ -70,8 +70,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let on = Settings.shared.enabled
         item.button?.image = AppIcon.menuBarImage(on: on)
         item.button?.setAccessibilityValue(on ? "Light on" : "Light off")
-        item.button?.toolTip = on ? "Rimshot is on — click to turn off, right-click for more"
-                                  : "Rimshot is off — click to turn on, right-click for more"
+        item.button?.toolTip = on ? "BeatBorder is on — click to turn off, right-click for more"
+                                  : "BeatBorder is off — click to turn on, right-click for more"
     }
 
     private func rebuild() {
@@ -116,13 +116,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(audioStatusItem())
         if player.automationDenied {
-            menu.addItem(action("Allow Rimshot to Read \(player.activePlayer.name)…") {
+            menu.addItem(action("Allow BeatBorder to Read \(player.activePlayer.name)…") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
             })
         }
         menu.addItem(.separator())
         menu.addItem(action("Settings…", key: ",") { [weak self] in self?.openSettings() })
-        let quit = NSMenuItem(title: "Quit Rimshot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit BeatBorder", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
     }
 

@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Builds Rimshot.app into ./build. Needs only the Xcode Command Line Tools (no Xcode).
+# Builds BeatBorder.app into ./build. Needs only the Xcode Command Line Tools (no Xcode).
 set -euo pipefail
 cd "${0:A:h}"
 
-APP=build/Rimshot.app
+APP=build/BeatBorder.app
 # The newest SDK in CommandLineTools can be newer than the installed compiler; MacOSX.sdk points at
 # the one that matches it.
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
@@ -28,12 +28,12 @@ swiftc -O -swift-version 5 \
   -framework CoreAudio -framework AudioToolbox -framework Accelerate -framework ServiceManagement \
   -framework MediaAccessibility \
   Sources/*.swift \
-  -o "$APP/Contents/MacOS/Rimshot"
+  -o "$APP/Contents/MacOS/BeatBorder"
 
 cp Info.plist "$APP/Contents/Info.plist"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # Ad-hoc signature. macOS ties the Spotify-control and audio permissions to it, so a rebuilt app
 # may ask for them again.
-codesign --force --sign - --identifier local.rimshot.app "$APP"
+codesign --force --sign - --identifier local.beatborder.app "$APP"
 echo "Built $APP"

@@ -1,0 +1,16 @@
+BeatBorder for Windows: a neon glow around the edges of your screen that takes its colors from the album
+art of what you play in Spotify or Apple Music, and moves with the beat.
+
+Needs: Windows 10 (version 2004 or newer) or Windows 11, and the Spotify or Apple Music app.
+
+1. Unzip this folder anywhere (for example into Documents) and double-click BeatBorder.exe.
+2. Windows SmartScreen may say "Windows protected your PC", because BeatBorder isn't signed with a paid
+   certificate. Click "More info", then "Run anyway". You only do this once.
+3. BeatBorder lives in the tray, next to the clock (on Windows 11 it may be hidden under the ^ arrow;
+   drag it out to keep it visible). Click the icon to turn the light on or off, right-click it for
+   options: animation, colors, glow, width, beat punch, beat delay and more.
+4. Play something. BeatBorder listens only to Spotify or Apple Music, in memory, to find the beat;
+   nothing is recorded or saved.
+
+Using Bluetooth headphones? Set right-click > Beat Delay to +200 ms so the flashes land on the beat.
+To start BeatBorder when you sign in: right-click > More > Start with Windows.

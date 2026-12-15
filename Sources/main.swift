@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Clicking the Dock icon toggles the light and hands focus straight back to whatever you were
-    /// using. Opening Rimshot any other way (Spotlight, Finder, Launchpad) while it runs turns the
+    /// using. Opening BeatBorder any other way (Spotlight, Finder, Launchpad) while it runs turns the
     /// light on, never off.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if welcome != nil { welcome?.show(); return false }
@@ -109,13 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let app = NSMenu()
-        app.addItem(withTitle: "About Rimshot", action: #selector(showAbout), keyEquivalent: "").target = self
+        app.addItem(withTitle: "About BeatBorder", action: #selector(showAbout), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(showSettingsAction), keyEquivalent: ",").target = self
         app.addItem(withTitle: "Turn Light On or Off", action: #selector(toggleLight), keyEquivalent: "l").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide Rimshot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit Rimshot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Hide BeatBorder", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit BeatBorder", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
         // Standard Edit menu so ⌘C/⌘V/⌘W work in the Settings window's fields.
         let editItem = NSMenuItem()

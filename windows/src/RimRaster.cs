@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// The rim light's pixels for one display, with no Windows calls in it (so it can be tested
 /// anywhere). The display is covered by four strips along its edges, sized to the deepest the light

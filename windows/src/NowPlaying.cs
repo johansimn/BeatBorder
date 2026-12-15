@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Windows.Media.Control;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 public sealed record TrackInfo(MusicApp App, string Title, string Artist, string Album, bool IsPlaying)
 {

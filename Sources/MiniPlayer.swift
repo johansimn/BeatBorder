@@ -81,16 +81,16 @@ final class MiniPlayerController {
         p.hidesOnDeactivate = false
         p.canHide = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.setAccessibilityLabel("Rimshot mini player")
+        p.setAccessibilityLabel("BeatBorder mini player")
         let view = MiniPlayerView(model: model, player: player) { Settings.shared.miniPlayer = false }
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.preferredContentSize]
         p.contentView = host
-        if !p.setFrameUsingName("RimshotMiniPlayer"), let screen = NSScreen.main {
+        if !p.setFrameUsingName("BeatBorderMiniPlayer"), let screen = NSScreen.main {
             let v = screen.visibleFrame
             p.setFrameOrigin(NSPoint(x: v.maxX - 340, y: v.maxY - 120))
         }
-        p.setFrameAutosaveName("RimshotMiniPlayer")
+        p.setFrameAutosaveName("BeatBorderMiniPlayer")
         DispatchQueue.main.async { [weak self] in self?.keepOnScreen() }
         return p
     }
@@ -108,7 +108,7 @@ private struct MiniPlayerView: View {
                 Text(model.track?.name ?? (model.playerRunning ? "Nothing playing" : "\(model.playerName) isn't open"))
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Text(model.track?.artist ?? "Rimshot")
+                Text(model.track?.artist ?? "BeatBorder")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
