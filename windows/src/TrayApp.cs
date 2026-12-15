@@ -118,7 +118,7 @@ sealed class TrayApp : ApplicationContext
             switch (s.ColorSource)
             {
                 case ColorSource.Album:
-                    var albumLumn = s.ColorStyle == ColorStyle.Vibrant ? player.AlbumVibrant : player.AlbumTrueMatch;
+                    var albumLumn = player.DisplayPalette(s.ColorStyle);
                     if (albumLumn.Count == 0) engine.SetPalette(LightEngine.FallbackPalette);
                     else engine.SetAlbumPalette(albumLumn);
                     break;
@@ -134,7 +134,7 @@ sealed class TrayApp : ApplicationContext
         switch (s.ColorSource)
         {
             case ColorSource.Album:
-                var album = s.ColorStyle == ColorStyle.Vibrant ? player.AlbumVibrant : player.AlbumTrueMatch;
+                var album = player.DisplayPalette(s.ColorStyle);
                 if (album.Count == 0) engine.SetPalette(Palette.Blendable(LightEngine.FallbackPalette, s.ColorStyle));
                 else engine.SetAlbumPalette(album);
                 break;
@@ -189,12 +189,19 @@ sealed class TrayApp : ApplicationContext
         var colors = Sub("Colors");
         foreach (var style in Enum.GetValues<ColorStyle>())
             colors.DropDownItems.Add(Check(style.Title(), s.ColorStyle == style, () => Settings.Update(x => x.ColorStyle = style)));
+        if (s.ColorSource == ColorSource.Album && s.ColorStyle == ColorStyle.TrueMatch)
+        {
+            var accents = Check("Use Accent Colors on White Covers", s.WhiteCoverAccents,
+                                () => Settings.Update(x => x.WhiteCoverAccents = !x.WhiteCoverAccents));
+            accents.ToolTipText = "Uses the cover's accent colors across the rim when white covers most of the artwork.";
+            colors.DropDownItems.Add(accents);
+        }
         colors.DropDownItems.Add(new ToolStripSeparator());
         foreach (var c in Enum.GetValues<ColorSource>())
         {
             var swatch = c switch
             {
-                ColorSource.Album => (player.AlbumVibrant.Count > 0 ? player.AlbumVibrant.Select(r => r.Lab.Srgb).ToArray() : LightEngine.FallbackPalette),
+                ColorSource.Album => (player.DisplayPalette(s.ColorStyle) is { Count: > 0 } display ? display.Select(r => r.Lab.Srgb).ToArray() : LightEngine.FallbackPalette),
                 ColorSource.Custom => new[] { Settings.CustomAColor, Settings.CustomBColor },
                 _ => c.Preset() ?? LightEngine.FallbackPalette,
             };
@@ -229,6 +236,13 @@ sealed class TrayApp : ApplicationContext
             if (v == 200) name += " (Bluetooth headphones)";
             delay.DropDownItems.Add(Check(name, Math.Abs(s.SyncOffset - v) < 0.5, () => Settings.Update(x => x.SyncOffset = v)));
         }
+        delay.DropDownItems.Add(new ToolStripSeparator());
+        var earlier = Item("5 ms Earlier", () => Settings.Update(x => x.SyncOffset = Math.Clamp(x.SyncOffset - 5, -100, 300)));
+        earlier.Enabled = s.SyncOffset > -100;
+        delay.DropDownItems.Add(earlier);
+        var later = Item("5 ms Later", () => Settings.Update(x => x.SyncOffset = Math.Clamp(x.SyncOffset + 5, -100, 300)));
+        later.Enabled = s.SyncOffset < 300;
+        delay.DropDownItems.Add(later);
         menu.Items.Add(delay);
 
         var more = Sub("More");

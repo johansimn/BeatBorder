@@ -31,6 +31,12 @@ sealed class NowPlayingMonitor : IDisposable
     public Bitmap? Artwork { get; private set; }
     public List<Palette.Region> AlbumTrueMatch { get; private set; } = new();
     public List<Palette.Region> AlbumVibrant { get; private set; } = new();
+
+    /// The album palette for the selected color style, with BeatBorder's optional white-cover
+    /// accent palette applied. Matches NowPlayingMonitor.displayPalette on macOS.
+    public List<Palette.Region> DisplayPalette(ColorStyle style) =>
+        Palette.AccentPalette(style == ColorStyle.Vibrant ? AlbumVibrant : AlbumTrueMatch,
+                              Settings.Current.WhiteCoverAccents);
     /// A music app has a media session, playing or not.
     public MusicApp? SessionApp { get; private set; }
 
@@ -128,28 +134,52 @@ sealed class NowPlayingMonitor : IDisposable
         }
         var sessionApp = pick != null ? AppFor(pick.SourceAppUserModelId) : null;
 
-        bool newArtwork = false;
-        if (track != null && props?.Thumbnail != null && artworkKey != track.Key)
+        Bitmap? loadedArt = null;
+        List<Palette.Region>? loadedTrueMatch = null, loadedVibrant = null;
+        bool clearArtwork = false;
+        if (artworkKey != track?.Key)
         {
-            var art = await LoadArtwork(props);
-            if (art != null)
+            if (track != null && props?.Thumbnail != null)
             {
-                artworkKey = track.Key;
-                var (tm, vib) = await Task.Run(() => Palette.ExtractBoth(art));
-                Post(() =>
+                var art = await LoadArtwork(props);
+                if (art != null)
                 {
-                    Artwork?.Dispose();
-                    Artwork = art;
-                    AlbumTrueMatch = tm;
-                    AlbumVibrant = vib;
-                });
-                newArtwork = true;
+                    var (tm, vib) = await Task.Run(() => Palette.ExtractBoth(art));
+                    artworkKey = track.Key;
+                    loadedArt = art;
+                    loadedTrueMatch = tm;
+                    loadedVibrant = vib;
+                }
+                else clearArtwork = true;   // keep the old key so a transient failure retries
+            }
+            else
+            {
+                artworkKey = track?.Key;
+                clearArtwork = true;
             }
         }
 
         Post(() =>
         {
-            bool changed = newArtwork || track != Track || sessionApp != SessionApp;
+            bool changed = false;
+            if (loadedArt != null)
+            {
+                Artwork?.Dispose();
+                Artwork = loadedArt;
+                AlbumTrueMatch = loadedTrueMatch!;
+                AlbumVibrant = loadedVibrant!;
+                changed = true;
+            }
+            else if (clearArtwork)
+            {
+                // A new track without a cover must not inherit the previous track's palette.
+                Artwork?.Dispose();
+                Artwork = null;
+                AlbumTrueMatch = new();
+                AlbumVibrant = new();
+                changed = true;
+            }
+            if (track != Track || sessionApp != SessionApp) changed = true;
             Track = track;
             SessionApp = sessionApp;
             if (changed) Changed?.Invoke();

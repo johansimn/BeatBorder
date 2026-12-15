@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#29C7FF"/>
+      <stop offset="0.5" stop-color="#7F5AF0"/>
+      <stop offset="1" stop-color="#FF6AD5"/>
+    </linearGradient>
+    <radialGradient id="wash" cx="0.5" cy="0.5" r="0.65">
+      <stop offset="0" stop-color="#7F5AF0" stop-opacity="0"/>
+      <stop offset="0.7" stop-color="#7F5AF0" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#29C7FF" stop-opacity="0.38"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="54" fill="#0E0F16"/>
+  <rect x="44" y="62" width="168" height="132" rx="26" fill="#141622"/>
+  <rect x="44" y="62" width="168" height="132" rx="26" fill="url(#wash)"/>
+  <rect x="44" y="62" width="168" height="132" rx="26" fill="none" stroke="url(#rim)" stroke-width="14" opacity="0.55" filter="url(#glow)"/>
+  <rect x="44" y="62" width="168" height="132" rx="26" fill="none" stroke="url(#rim)" stroke-width="7"/>
+  <rect x="64" y="90" width="128" height="10" rx="5" fill="#F2F3F7" opacity="0.15"/>
+  <rect x="64" y="114" width="74" height="10" rx="5" fill="#F2F3F7" opacity="0.09"/>
+</svg>

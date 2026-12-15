@@ -1,0 +1,358 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace BeatBorder;
+
+/// Cross-platform checks for the Windows port's pure engine pieces. They run on macOS/Linux with
+/// `dotnet run --project windows/tests/BeatBorder.ParityTests.csproj -c Release`; Windows-only
+/// WinForms, WASAPI and layered-window code still needs a real Windows run.
+static class Program
+{
+    static int passed;
+    static readonly List<string> failures = new();
+
+    static void Check(bool ok, string name)
+    {
+        passed++;
+        if (!ok) failures.Add(name);
+    }
+
+    static void Near(double actual, double expected, double tolerance, string name) =>
+        Check(Math.Abs(actual - expected) <= tolerance, $"{name} (got {actual:0.####}, want {expected:0.####} ±{tolerance:0.####})");
+
+    static Vector3 Hex(uint h) => ColorMath.Hex(h);
+    static OKLab Lab(uint h) => OKLab.FromSrgb(Hex(h));
+
+    static Palette.Region Reg(uint hex, float share, bool white = false)
+    {
+        var lab = Lab(hex);
+        return new Palette.Region(lab, share, white);
+    }
+
+    static List<OKLab> LumnRing(List<OKLab> labs)
+    {
+        var mi = typeof(LightEngine).GetMethod("LumnRing", BindingFlags.NonPublic | BindingFlags.Static)
+                 ?? throw new MissingMethodException("LightEngine.LumnRing");
+        return ((OKLab[])mi.Invoke(null, new object[] { labs })!).ToList();
+    }
+
+    static int Main()
+    {
+        var dataDir = Path.Combine(Path.GetTempPath(), "beatborder-win-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataDir);
+        Environment.SetEnvironmentVariable("BEATBORDER_DATA_DIR", dataDir);
+        try
+        {
+            TestColorScience();
+            TestAccentPalette();
+            TestLumnRing();
+            TestFlashGovernor();
+            TestRimRaster();
+            TestBeatDetector();
+            TestPatternPrediction();
+        }
+        finally
+        {
+            try { Directory.Delete(dataDir, true); } catch { }
+        }
+
+        if (failures.Count == 0)
+        {
+            Console.WriteLine($"Windows parity tests: {passed} checks passed");
+            return 0;
+        }
+        foreach (var failure in failures) Console.WriteLine("FAIL " + failure);
+        Console.WriteLine($"Windows parity tests: {failures.Count} of {passed} checks failed");
+        return 1;
+    }
+
+    static void TestColorScience()
+    {
+        Check(ColorMath.ToHex(Hex(0xFF3CAC)) == "#FF3CAC", "hex roundtrip #FF3CAC");
+        Check(ColorMath.ToHex(Hex(0x2B86C5)) == "#2B86C5", "hex roundtrip #2B86C5");
+        var parsed = ColorMath.ParseHex("#7F5AF0");
+        Check(parsed is Vector3 v && ColorMath.ToHex(v) == "#7F5AF0", "ParseHex roundtrip");
+        Check(ColorMath.ParseHex("nope") is null, "invalid hex rejected");
+        foreach (var h in new uint[] { 0xFFFFFF, 0x000000, 0x1D354F, 0xE80012, 0x00B8CA, 0xF2D36B })
+        {
+            var src = Hex(h);
+            var back = OKLab.FromSrgb(src).Srgb;
+            Check(MathF.Abs(back.X - src.X) < 0.002f && MathF.Abs(back.Y - src.Y) < 0.002f && MathF.Abs(back.Z - src.Z) < 0.002f,
+                  $"OKLab sRGB roundtrip #{h:X6}");
+        }
+        var mapped = OKLab.Lch(0.62f, 0.4f, 0.8f).GamutMapped();
+        Check(mapped.InGamut, "GamutMapped returns an in-gamut colour");
+        Near(OKLab.Lch(0.6f, 0.1f, 1.0f).Hue, 1.0, 1e-4, "Lch hue");
+        Near(ColorMath.HueGap(0.1f, 2 * MathF.PI - 0.1f), 0.2, 1e-4, "HueGap wraps");
+    }
+
+    static void TestAccentPalette()
+    {
+        var white = Reg(0xF7F5F0, 0.70f, white: true);
+        var purple = Reg(0x8E3C81, 0.20f);
+        var orange = Reg(0xE0A23C, 0.10f);
+        var regions = new List<Palette.Region> { white, purple, orange };
+        Check(purple.Lab.Chroma >= 0.05f && orange.Lab.Chroma >= 0.05f, "accent test colours are chromatic");
+        Check(new SettingsData().WhiteCoverAccents == false, "white-cover accents default off");
+
+        var off = Palette.AccentPalette(regions, false);
+        Check(off.Count == 3 && off[0].IsWhite, "accent palette disabled keeps all regions");
+        var on = Palette.AccentPalette(regions, true);
+        Check(on.Count == 2 && on.All(r => !r.IsWhite && r.Lab.Chroma >= 0.05f), "white-cover accents drop whites");
+        Near(on.Sum(r => r.Share), 1.0, 1e-5, "white-cover accents renormalise shares");
+        Check(on.Any(r => ColorMath.HueGap(r.Lab.Hue, purple.Lab.Hue) < 1e-3f)
+              && on.Any(r => ColorMath.HueGap(r.Lab.Hue, orange.Lab.Hue) < 1e-3f),
+              "white-cover accents keep BeatBorder hues");
+
+        var halfWhite = new List<Palette.Region> { Reg(0xF7F5F0, 0.49f, true), Reg(0x8E3C81, 0.51f) };
+        Check(ReferenceEquals(Palette.AccentPalette(halfWhite, true), halfWhite), "below 50% white leaves palette unchanged");
+        var tinyAccent = new List<Palette.Region> { Reg(0xF7F5F0, 0.70f, true), Reg(0x8E3C81, 0.005f), Reg(0x2A2020, 0.295f) };
+        Check(ReferenceEquals(Palette.AccentPalette(tinyAccent, true), tinyAccent), "tiny accents (<1%) leave palette unchanged");
+        var noAccent = new List<Palette.Region> { Reg(0xF7F5F0, 0.8f, true), Reg(0x202020, 0.2f) };
+        Check(ReferenceEquals(Palette.AccentPalette(noAccent, true), noAccent), "white + neutral leaves palette unchanged");
+    }
+
+    static void TestLumnRing()
+    {
+        var red = Lab(0xFF0000);
+        var blue = Lab(0x0000FF);
+        var ring = LumnRing(new List<OKLab> { red, blue });
+        Check(ring.Count == LightEngine.LutSize, "Lumn ring has 256 stops");
+        Check(ring[0].Distance(red) < 1e-3f, "Lumn ring starts at primary");
+        Check(ring[64].Distance(red) < 1e-3f, "Lumn ring holds primary before the blend");
+        Check(ring[80].Distance(red) > 0.05f && ring[80].Distance(blue) > 0.05f, "Lumn ring blends primary to secondary");
+        Check(ring[96].Distance(blue) < 1e-3f && ring[128].Distance(blue) < 1e-3f, "Lumn ring holds secondary opposite primary");
+        Check(ring[192].Distance(red) < 1e-3f, "Lumn ring wraps back to primary");
+        Check(ring[1].Distance(ring[255]) < 1e-4f && ring[64].Distance(ring[192]) < 1e-4f, "Lumn ring is symmetric around the wrap");
+        var single = LumnRing(new List<OKLab> { red });
+        Check(single.Count == 256 && single.All(c => c.Distance(red) < 1e-3f), "single-colour Lumn ring stays uniform");
+        var empty = LumnRing(new List<OKLab>());
+        Check(empty.Count == 256 && empty.All(c => float.IsFinite(c.L) && float.IsFinite(c.A) && float.IsFinite(c.B)),
+              "empty Lumn ring uses finite fallback");
+    }
+
+    static void TestFlashGovernor()
+    {
+        var lut = LumnRing(new List<OKLab> { Lab(0xFF3355), Lab(0x2266FF) }).ToArray();
+        LightFrame BaseFrame() => new()
+        {
+            Lut = lut, Intensity = 0.85f, Quality = 1, Lumn = true, Level = 0.2f, Travel = 0.2f,
+        };
+        var calm = BaseFrame();
+        calm.Pulse = 0;
+        var hit = BaseFrame();
+        hit.Pulse = 1f;
+        float l0 = FlashGovernor.Luminance(calm);
+        float l1 = FlashGovernor.Luminance(hit);
+        Check(float.IsFinite(l0) && l0 > 0, "Lumn luminance is positive");
+        Check(l1 > l0 * 1.05f && float.IsFinite(l1), "Lumn luminance rises with beat pulse");
+        float redLum = FlashGovernor.Luminance(hit, 1, 1);
+        Check(redLum >= l1, "Lumn worst-case weight never lowers luminance");
+
+        var gov = new FlashGovernor();
+        int suppressed = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            var f = BaseFrame();
+            f.Pulse = i % 2 == 0 ? 1f : 0f;
+            float requested = f.Pulse;
+            gov.Limit(f, 10 + i * 0.05, 0.5f, red: false, gentle: false);
+            if (f.Pulse < requested - 1e-4f) suppressed++;
+        }
+        Check(suppressed > 0, "flash governor limits more than three Lumn flashes per second");
+
+        var gentle = new FlashGovernor();
+        int gentleSuppressed = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            var f = BaseFrame();
+            f.Pulse = i % 2 == 0 ? 1f : 0f;
+            float requested = f.Pulse;
+            gentle.Limit(f, 10 + i * 0.05, 0.5f, red: false, gentle: true);
+            if (f.Pulse < requested - 1e-4f) gentleSuppressed++;
+        }
+        Check(gentleSuppressed > 0, "Reduce Flashing scales Lumn beats");
+    }
+
+    static unsafe (long nonzero, long alphaSum, bool premultiplied) RenderStats(RimRaster raster, LightFrame frame)
+    {
+        raster.Prepare(frame);
+        long nonzero = 0, alphaSum = 0;
+        bool premultiplied = true;
+        for (int s = 0; s < 4; s++)
+        {
+            var (_, _, w, h) = raster.Strips[s];
+            int bytes = checked(w * h * 4);
+            IntPtr buf = Marshal.AllocHGlobal(bytes);
+            try
+            {
+                new Span<byte>((void*)buf, bytes).Clear();
+                raster.Render(s, buf);
+                uint* px = (uint*)buf;
+                for (int i = 0; i < w * h; i++)
+                {
+                    uint v = px[i];
+                    uint a = v >> 24, r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+                    if (a != 0) nonzero++;
+                    alphaSum += a;
+                    if (r > a || g > a || b > a) premultiplied = false;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        return (nonzero, alphaSum, premultiplied);
+    }
+
+    static void TestRimRaster()
+    {
+        var lut = LumnRing(new List<OKLab> { Lab(0x8E3C81), Lab(0xE0A23C) }).ToArray();
+        LightFrame Frame(bool lumn, float pulse, int quality = 1) => new()
+        {
+            Lut = lut, Intensity = 0.85f, Quality = quality, Lumn = lumn, Pulse = pulse, Level = 0.2f,
+            Travel = 0.2f, Phase = 0.1f, Streaks = 1, EqAmount = 0.5f,
+            Eq = Enumerable.Range(0, 24).Select(i => 0.2f + 0.02f * i).ToArray(),
+        };
+
+        var lumn = new RimRaster(320, 200, 1f, 20f, AnimationMode.Lumn);
+        var rest0 = RenderStats(lumn, Frame(true, 0f));
+        var rest1 = RenderStats(lumn, Frame(true, 1f));
+        Check(rest0.nonzero > 0 && rest1.nonzero > 0, "Lumn strips render pixels");
+        Check(rest0.premultiplied && rest1.premultiplied, "Lumn pixels stay premultiplied");
+        Check(rest1.alphaSum > rest0.alphaSum * 1.05, "Lumn wash swells with the beat pulse");
+        Check(rest1.nonzero >= rest0.nonzero, "Lumn beat swell never clips the wash");
+        Check(lumn.Strips.All(s => s.w > 0 && s.h > 0 && s.x >= 0 && s.y >= 0 && s.x + s.w <= lumn.W && s.y + s.h <= lumn.H),
+              "Lumn strips cover only the display edge");
+
+        var neon = new RimRaster(320, 200, 1f, 20f, AnimationMode.MusicSync);
+        var n0 = RenderStats(neon, Frame(false, 0f));
+        var n1 = RenderStats(neon, Frame(false, 1f, 2));
+        Check(n0.nonzero > 0 && n1.nonzero > 0, "neon strips render pixels");
+        Check(n0.premultiplied && n1.premultiplied, "neon pixels stay premultiplied");
+        Check(n1.alphaSum > n0.alphaSum, "neon pulse brightens the rim");
+
+        // Lumn is 1.5x the neon reach and its strip depth covers the worst-case 1.42x swell.
+        var shallow = new RimRaster(320, 200, 1f, 20f, AnimationMode.Lumn);
+        var deep = new RimRaster(320, 200, 1f, 20f, AnimationMode.MusicSync);
+        Check(shallow.Depth > deep.Depth, "Lumn strip depth covers its wider wash");
+    }
+
+    static float[] SynthKicks(double seconds, double bpm, out List<double> kickTimes, double leadIn = 1.0)
+    {
+        const double sr = 48000;
+        int n = (int)(seconds * sr);
+        var x = new float[n];
+        kickTimes = new List<double>();
+        double period = 60.0 / bpm;
+        int noiseState = 12345;
+        // A quiet musical bed keeps the detector's silence gate open between kicks, like a real track.
+        for (int i = 0; i < n; i++)
+        {
+            double t = i / sr;
+            x[i] = (float)(0.006 * Math.Sin(2 * Math.PI * 110 * t) + 0.004 * Math.Sin(2 * Math.PI * 220 * t));
+        }
+        for (double t = leadIn; t < seconds - 0.25; t += period)
+        {
+            kickTimes.Add(t);
+            int start = (int)(t * sr);
+            int len = (int)(0.20 * sr);
+            for (int i = 0; i < len && start + i < n; i++)
+            {
+                double tt = i / sr;
+                double env = Math.Exp(-tt / 0.055);
+                double phase = 2 * Math.PI * (48 * tt + 120 * (1 - Math.Exp(-tt * 38)) / 38);
+                float body = (float)(Math.Sin(phase) * env);
+                // Short click transient so the onset is sharp like a recorded kick.
+                noiseState = unchecked(noiseState * 1664525 + 1013904223);
+                float click = (float)(noiseState >> 8) / 16777216f * 2 - 1;
+                float trans = click * MathF.Exp((float)(-tt / 0.003)) * 0.35f;
+                x[start + i] += 0.85f * body + trans;
+            }
+        }
+        return x;
+    }
+
+    static void TestPatternPrediction()
+    {
+        // A low-confidence but exactly repeating kick pattern must flash before the detector
+        // reports the next kick. This is the half-time trap case: confidence stays below 0.45,
+        // while kicks repeat every two beats.
+        BeatState.Reset();
+        var engine = new LightEngine();
+        const double now = 100.0;
+        BeatState.Update(s =>
+        {
+            s.LastSoundTime = now;
+            s.Period = 1.0;
+            s.TempoConfidence = 0.25f;
+            s.GridTime = 0;
+            s.Kicks.Add(now - 4.0, 0.8f);
+            s.Kicks.Add(now - 2.0, 0.8f);
+            s.Kicks.Add(now, 0.8f);
+        });
+        _ = engine.Frame(now);
+        BeatState.Update(s => s.LastSoundTime = now + 2.0);
+        var predicted = engine.Frame(now + 2.0);
+        Check(predicted.Pulse > 0.1f, $"low-confidence repeating kicks predict the next flash (pulse {predicted.Pulse:0.###})");
+    }
+
+    static void TestBeatDetector()
+    {
+        BeatState.Reset();
+        var detector = new BeatDetector();
+        const double sr = 48000;
+        const double baseTime = 100.0;
+        detector.Configure(sr, 256);
+        var samples = SynthKicks(9.0, 120, out var truth);
+        for (int start = 0; start < samples.Length; start += 1024)
+        {
+            int count = Math.Min(1024, samples.Length - start);
+            detector.Process(samples.AsSpan(start, count), baseTime + start / sr);
+        }
+        var snap = new BeatSnapshot();
+        BeatState.Read(snap);
+        var detected = new List<double>();
+        for (int i = 0; i < snap.Kicks.Count; i++)
+            if (snap.Kicks.Times[i] > -99) detected.Add(snap.Kicks.Times[i] - baseTime);
+        detected.Sort();
+        var expected = truth.Where(t => t >= 2.5 && t < 8.6).ToList();
+        var observed = detected.Where(t => t >= 2.5 && t < 8.6).ToList();
+        int matched = expected.Count(e => observed.Any(o => Math.Abs(o - e) <= 0.05));
+        int falsePos = observed.Count(o => expected.All(e => Math.Abs(o - e) > 0.05));
+        var offsets = expected.Select(e => observed.Where(o => Math.Abs(o - e) <= 0.05)
+                                              .Select(o => o - e).OrderBy(v => v).FirstOrDefault()).OrderBy(v => v).ToList();
+        double recall = expected.Count > 0 ? (double)matched / expected.Count : 0;
+        double precision = observed.Count > 0 ? (double)matched / observed.Count : 0;
+        double medianOffset = offsets.Count > 0 ? offsets[offsets.Count / 2] : double.NaN;
+        Check(recall >= 0.85, $"BeatDetector kick recall >= 0.85 (got {recall:0.###}, {matched}/{expected.Count})");
+        Check(precision >= 0.85, $"BeatDetector kick precision >= 0.85 (got {precision:0.###}, {matched}/{observed.Count})");
+        Check(falsePos <= 2, $"BeatDetector false kicks <= 2 (got {falsePos})");
+        Check(Math.Abs(medianOffset) <= 0.045, $"BeatDetector kick stamp within 45 ms (median {medianOffset * 1000:0.#} ms)");
+        Check(snap.TempoConfidence > 0.45f, $"BeatDetector locks tempo confidence (got {snap.TempoConfidence:0.###})");
+        Check(snap.Period > 0.44 && snap.Period < 0.56, $"BeatDetector period near 120 BPM (got {60 / Math.Max(snap.Period, 1e-6):0.#} BPM)");
+
+        // Latency compensation: with 150 ms of output latency, published kicks and grid move later
+        // by 150 ms, never earlier.
+        BeatState.Reset();
+        var delayed = new BeatDetector();
+        delayed.Configure(sr, 256);
+        delayed.SetLatency(0.150);
+        delayed.Process(samples, baseTime);
+        var ds = new BeatSnapshot();
+        BeatState.Read(ds);
+        var delayedTimes = new List<double>();
+        for (int i = 0; i < ds.Kicks.Count; i++)
+            if (ds.Kicks.Times[i] > -99) delayedTimes.Add(ds.Kicks.Times[i] - baseTime - 0.150);
+        int delayedMatched = expected.Count(e => delayedTimes.Any(o => Math.Abs(o - e) <= 0.05));
+        Check(delayedMatched >= expected.Count * 0.8, $"BeatDetector latency-compensated recall ({delayedMatched}/{expected.Count})");
+        if (ds.GridTime > 0)
+        {
+            // The grid is stamped on the heard timeline too; it must be finite and not ahead of the audio clock.
+            Check(double.IsFinite(ds.GridTime) && ds.GridTime > baseTime, "BeatDetector latency moves the tempo grid");
+        }
+    }
+}

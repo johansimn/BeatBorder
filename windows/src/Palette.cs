@@ -321,6 +321,20 @@ static class Palette
         return rest;
     }
 
+    /// BeatBorder's option for mostly white covers: when white covers at least half the rim and
+    /// real accents are present, drop the whites and renormalise the accents. A port of
+    /// Palette.accentPalette in Palette.swift.
+    public static List<Region> AccentPalette(List<Region> regions, bool enabled)
+    {
+        if (!enabled) return regions;
+        float whiteShare = regions.Where(r => r.IsWhite).Sum(r => r.Share);
+        if (whiteShare < 0.5f) return regions;
+        var accents = regions.Where(r => !r.IsWhite && r.Lab.Chroma >= 0.05f).ToList();
+        float total = accents.Sum(r => r.Share);
+        if (total < 0.01f) return regions;
+        return accents.Select(r => new Region(r.Lab, r.Share / total)).ToList();
+    }
+
     /// Each region over its share of the rim, with a short perceptual blend at each boundary.
     public static OKLab[] Ring(List<Region> regions, int count)
     {

@@ -49,12 +49,24 @@ everything else (animation, colors, glow, width, beat punch, beat delay, quality
 displays, moving lights, equalizer edges, Reduce Flashing, hide from screenshots, start with Windows).
 It uses the same beat detector, light engine and album colors as the Mac app. The song and cover come
 from Windows' media controls, and the beat from a capture of Spotify's or Apple Music's own sound
-(nothing is recorded or saved). With Bluetooth headphones, set Beat Delay to +200 ms.
+(nothing is recorded or saved). The current build includes Lumn, True Match / Vibrant, white-cover
+accents, and ±5 ms beat timing controls. With Bluetooth headphones, set Beat Delay to +200 ms.
 
-The Windows version is new and hasn't been tested on many PCs yet. If something's off, the log is
-under right-click → More → Open Log Folder.
+The Windows version is new and hasn't been tested on many PCs yet. The tray menu holds the settings;
+the separate Settings and Mini Player windows and HDR glow are macOS-only. If something's off, the
+log is under right-click → More → Open Log Folder.
 
 ![BeatBorder Windows 10 and 11 preview showing layered rim glow and system tray menu](docs/media/beatborder-windows-preview.png)
+
+## Linux (preview)
+
+BeatBorder for Linux lives in [`linux/`](linux/README.md). It reads the song and cover through MPRIS,
+listens to the PulseAudio/PipeWire output monitor for beats, and draws the same Lumn and neon rim
+looks in a click-through X11/XWayland overlay. It includes the tray menu, Settings, Welcome and Mini
+Player windows, True Match / Vibrant palettes, the 24-band equalizer and 60 automated tests.
+
+Native Wayland layer-shell, HDR glow, and live Linux audio/MPRIS/tray paths are not verified in this
+workspace. See the Linux README for requirements, limitations and test commands.
 
 ## Using it
 
@@ -144,7 +156,10 @@ blown-out neons — keeping deep blues deep, golds warm, and multi-color covers 
 ## Build from source
 
 Windows: `dotnet publish windows/BeatBorder.Windows.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
-(.NET 8 SDK; it builds on a Mac too).
+(.NET 8 SDK; it builds on a Mac too). Windows parity tests:
+`dotnet run --project windows/tests/BeatBorder.ParityTests.csproj -c Release`.
+
+Linux: `cd linux && ./install.sh` (or `./run.sh`); tests: `python3 -m unittest discover -s tests`.
 
 Mac:
 

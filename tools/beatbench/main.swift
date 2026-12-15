@@ -266,7 +266,7 @@ func demoted(_ r: RunResult, _ kicks: [Double]) -> Int {
     return missed.filter { k in r.accents.contains { abs($0.0 - k) <= 0.05 } }.count
 }
 
-struct Summary { var name: String; var kickF1: Double; var flashF1: Double; var stamp: Double; var light: Double; var reattacks: Int; var flashes: Int; var bpmOK: Bool }
+struct Summary { var name: String; var kickF1: Double; var flashF1: Double; var stamp: Double; var light: Double; var lightP90: Double; var reattacks: Int; var flashes: Int; var bpmOK: Bool }
 
 @MainActor
 func report(_ tr: Track) -> Summary {
@@ -275,12 +275,12 @@ func report(_ tr: Track) -> Summary {
     let lock = lockTime(r, bpm: tr.bpm)
     let g = gridAccuracy(r, tr.beats, from: 8)
     var line = "\(tr.name.padding(toLength: 15, withPad: " ", startingAt: 0)) "
-    var sum = Summary(name: tr.name, kickF1: .nan, flashF1: .nan, stamp: .nan, light: .nan, reattacks: r.reattacks, flashes: r.maxFlashesPerSecond, bpmOK: lock.octave == "1x")
+    var sum = Summary(name: tr.name, kickF1: .nan, flashF1: .nan, stamp: .nan, light: .nan, lightP90: .nan, reattacks: r.reattacks, flashes: r.maxFlashesPerSecond, bpmOK: lock.octave == "1x")
     if !tr.kicks.isEmpty {
         let m = match(beatTimes, tr.kicks, tol: 0.05)
         let fm = match(r.flashes, tr.kicks, tol: 0.05, from: 3)
         line += "kick F1 \(f2(m.f)) P \(f2(m.p)) R \(f2(m.r)) stamp \(ms(pct(m.offsets, 0.5))) p90 \(ms(pct(m.offsets, 0.9))) dem \(demoted(r, tr.kicks)) | flash F1 \(f2(fm.f)) light-vs-kick \(ms(pct(fm.offsets, 0.5))) p90 \(ms(pct(fm.offsets, 0.9)))"
-        sum.kickF1 = m.f; sum.flashF1 = fm.f; sum.stamp = pct(m.offsets, 0.5); sum.light = pct(fm.offsets, 0.5)
+        sum.kickF1 = m.f; sum.flashF1 = fm.f; sum.stamp = pct(m.offsets, 0.5); sum.light = pct(fm.offsets, 0.5); sum.lightP90 = pct(fm.offsets, 0.9)
     } else {
         line += "no kicks in track: \(r.kicks.count) kicks fired, \(r.flashes.count) flashes"
     }
@@ -315,6 +315,13 @@ MainActor.assumeIsolated {
             let meanF1 = f1.map(\.kickF1).reduce(0, +) / Double(f1.count)
             if meanF1 < 0.9 { fails.append("mean kick F1 \(f2(meanF1)) < 0.90") }
             if abs(edm.light) > 0.01 { fails.append("edm128 light-vs-kick \(ms(edm.light)) ms beyond ±10 ms") }
+            // Repeating patterns must predict slow, low-confidence trap kicks before detection.
+            let trap = sums.first { $0.name == "trap140half" }!
+            if abs(trap.light) > 0.010 || trap.lightP90 > 0.025 {
+                fails.append("trap140half light-vs-kick \(ms(trap.light)) ms p90 \(ms(trap.lightP90)) ms")
+            }
+            let dnb = sums.first { $0.name == "dnb174" }!
+            if dnb.lightP90 > 0.015 { fails.append("dnb174 light-vs-kick p90 \(ms(dnb.lightP90)) ms") }
             if sums.map(\.reattacks).reduce(0, +) > 8 { fails.append("double flashes: \(sums.map(\.reattacks).reduce(0, +))") }
             if (sums.map(\.flashes).max() ?? 0) > 3 { fails.append("more than 3 flashes/s") }
             let intro = tracks.first { $0.name == "quietIntro124" }!
