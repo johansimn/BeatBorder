@@ -1,6 +1,6 @@
 using System;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// One frame's worth of lighting parameters, shared by every display.
 sealed class LightFrame

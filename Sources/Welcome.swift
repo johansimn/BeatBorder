@@ -40,7 +40,7 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Closing the window counts as done: Rimshot asks again in context if something's missing.
+        // Closing the window counts as done: BeatBorder asks again in context if something's missing.
         finish(closing: true)
     }
 
@@ -93,7 +93,7 @@ final class WelcomeModel: ObservableObject {
         guard audioRequested else { return }
         switch audio.status {
         case .listening: audioStep = .done
-        case .denied: audioStep = .problem("macOS didn't allow it. Turn on Rimshot in System Settings → Privacy & Security → Screen & System Audio Recording.")
+        case .denied: audioStep = .problem("macOS didn't allow it. Turn on BeatBorder in System Settings → Privacy & Security → Screen & System Audio Recording.")
         case .failed(let message): audioStep = .problem(message)
         case .waiting, .silent:
             if case .working = audioStep { audioStep = .problem("Allowed? Press play in \(player.activePlayer.name) and the light starts moving.") }
@@ -127,7 +127,7 @@ final class WelcomeModel: ObservableObject {
                     self.playerStep = .done
                     self.player.refreshAll()
                 } else if denied {
-                    self.playerStep = .problem("macOS didn't allow it. Turn on Rimshot in System Settings → Privacy & Security → Automation.")
+                    self.playerStep = .problem("macOS didn't allow it. Turn on BeatBorder in System Settings → Privacy & Security → Automation.")
                 } else {
                     self.playerStep = .problem("No answer yet. Try again, or allow it in System Settings → Privacy & Security → Automation.")
                 }
@@ -166,25 +166,25 @@ private struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
                     .accessibilityHidden(true)
-                Text("Welcome to Rimshot").font(.system(size: 26, weight: .bold))
+                Text("Welcome to BeatBorder").font(.system(size: 26, weight: .bold))
                 Text("A neon glow around your screen in the colors of what's playing, moving with the music. Two quick permissions make it work.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             StepRow(number: 1, title: "See what's playing",
-                    detail: "Rimshot reads the song and its album art from \(appList), and lets you play, pause and skip from the menu bar.",
+                    detail: "BeatBorder reads the song and its album art from \(appList), and lets you play, pause and skip from the menu bar.",
                     step: model.playerStep, buttonTitle: "Allow") { model.allowPlayer() }
 
             StepRow(number: 2, title: "Move with the beat",
-                    detail: "Rimshot listens to \(appList) only, live and in memory. Nothing is recorded or saved. macOS calls this System Audio Recording.",
+                    detail: "BeatBorder listens to \(appList) only, live and in memory. Nothing is recorded or saved. macOS calls this System Audio Recording.",
                     step: model.audioStep, buttonTitle: "Allow") { model.allowAudio() }
 
             HStack(alignment: .top, spacing: 14) {
                 Image(systemName: "power").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28)
                     .background(.quaternary, in: Circle())
                     .accessibilityHidden(true)
-                Toggle("Open Rimshot when I log in", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+                Toggle("Open BeatBorder when I log in", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                     .toggleStyle(.switch)
                 Spacer()
             }

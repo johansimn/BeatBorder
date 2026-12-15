@@ -1,7 +1,7 @@
 import AppKit
 import CoreServices
 
-/// The music apps Rimshot follows.
+/// The music apps BeatBorder follows.
 enum PlayerKind: String, CaseIterable, Sendable {
     case spotify, music
 
@@ -55,9 +55,9 @@ struct TrackInfo: Equatable {
 /// Apple Music is only asked once it's actually used (its permission prompt then makes sense).
 @MainActor
 final class NowPlayingMonitor {
-    static let didChange = Notification.Name("RimshotNowPlayingDidChange")
+    static let didChange = Notification.Name("BeatBorderNowPlayingDidChange")
     /// Posted when playback jumps (a seek) or resumes, so the beat tracker re-learns the phase.
-    static let didSeek = Notification.Name("RimshotNowPlayingDidSeek")
+    static let didSeek = Notification.Name("BeatBorderNowPlayingDidSeek")
 
     private struct PlayerState {
         var running = false
@@ -368,7 +368,7 @@ final class NowPlayingMonitor {
 
     enum Permission: Sendable { case granted, denied, notAsked, notRunning, unknown }
 
-    /// Asks macOS (and, the first time, the user) whether Rimshot may read the app. Only works while
+    /// Asks macOS (and, the first time, the user) whether BeatBorder may read the app. Only works while
     /// the app is running. The answer arrives on the main queue.
     func requestPermission(for kind: PlayerKind, _ done: @escaping @MainActor (Permission) -> Void) {
         if kind == .music { states[.music]?.wanted = true }
@@ -403,7 +403,7 @@ final class PlayerClient: @unchecked Sendable {
 
     init(_ kind: PlayerKind) {
         self.kind = kind
-        queue = DispatchQueue(label: "local.rimshot.player.\(kind.rawValue)", qos: .utility)
+        queue = DispatchQueue(label: "local.beatborder.player.\(kind.rawValue)", qos: .utility)
     }
 
     private var pid: pid_t? {

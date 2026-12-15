@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>Rimshot</string>
+	<string>BeatBorder</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.rimshot.app</string>
+	<string>local.beatborder.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Rimshot</string>
+	<string>BeatBorder</string>
 	<key>CFBundleDisplayName</key>
-	<string>Rimshot</string>
+	<string>BeatBorder</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,9 +27,9 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Rimshot reads what Spotify or Apple Music is playing (song, artist, album art) and lets you play, pause and skip from the menu bar.</string>
+	<string>BeatBorder reads what Spotify or Apple Music is playing (song, artist, album art) and lets you play, pause and skip from the menu bar.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Rimshot listens to Spotify's and Apple Music's audio output to pulse the screen glow on the beat. Audio is analysed live and never recorded or stored.</string>
+	<string>BeatBorder listens to Spotify's and Apple Music's audio output to pulse the screen glow on the beat. Audio is analysed live and never recorded or stored.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
 </dict>

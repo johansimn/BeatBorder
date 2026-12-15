@@ -1,45 +1,45 @@
-# Rimshot
+# BeatBorder
 
 A neon glow around the edges of your Mac's (or PC's) screen. It takes its colors from the album art of whatever
 you're playing in Spotify or Apple Music, and it moves with the music: kicks flash it, the bass swells
 it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up
 around the notch).
 
-![Rimshot neon rim light wrapping the MacBook notch with the Liquid Glass Mini Player](docs/media/rimshot-hero.png)
+![BeatBorder neon rim light wrapping the MacBook notch with the Liquid Glass Mini Player](docs/media/beatborder-hero.png)
 
 ## Video Demo (turn sound on)
 
-**Hero Walkthrough — Music Sync, OKLab Album Crossfades, Equalizer Edges & Windows 11 Preview** ([full 1080p MP4](../../releases/download/v1.2/Rimshot-Hero-Demo.mp4))
+**Hero Walkthrough — Music Sync, OKLab Album Crossfades, Equalizer Edges & Windows 11 Preview** ([full 1080p MP4](../../releases/download/v1.2/BeatBorder-Hero-Demo.mp4))
 
-https://github.com/user-attachments/assets/42e80fc1-4f7b-483a-b0de-041f8051a858
+https://github.com/user-attachments/assets/8461df34-f7cf-4f15-929c-2e3d082f041d
 
-![Rimshot live animated preview showing Music Sync and OKLab color crossfade](docs/media/rimshot-hero-demo.gif)
+![BeatBorder live animated preview showing Music Sync and OKLab color crossfade](docs/media/beatborder-hero-demo.gif)
 
-**Animation Modes & 24-Band Rim Equalizer (Music Sync vs Flow vs Calm vs Equalizer Edges)** ([full 1080p MP4](../../releases/download/v1.2/Rimshot-Modes-and-Equalizer.mp4))
+**Animation Modes & 24-Band Rim Equalizer (Music Sync vs Flow vs Calm vs Equalizer Edges)** ([full 1080p MP4](../../releases/download/v1.2/BeatBorder-Modes-and-Equalizer.mp4))
 
-https://github.com/user-attachments/assets/6e1d11bd-a233-428a-b0de-041f8051a858
+https://github.com/user-attachments/assets/a71c0899-31fb-4766-8170-52da805d9621
 
-![Rimshot animation modes and 24-band equalizer comparison](docs/media/rimshot-modes.gif)
+![BeatBorder animation modes and 24-band equalizer comparison](docs/media/beatborder-modes.gif)
 
 ## Download
 
-Grab **Rimshot.zip** from the [latest release](../../releases/latest).
+Grab **BeatBorder.zip** from the [latest release](../../releases/latest).
 
 You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Apple Music**.
 
-1. Unzip it and drag **Rimshot.app** into Applications.
+1. Unzip it and drag **BeatBorder.app** into Applications.
 2. Open it. macOS will say it can't check it for malware, because it isn't from the App Store or a
    paid Apple developer account. Click Done, open **System Settings → Privacy & Security**, scroll
-   down and click **Open Anyway** next to Rimshot. You only do this once.
+   down and click **Open Anyway** next to BeatBorder. You only do this once.
 3. The welcome window explains the two permissions and asks for each one when you press its
    button: reading your music app (for the song and its album colors) and System Audio Recording
-   (Rimshot listens to Spotify and Apple Music only, to find the beat; nothing is recorded or saved).
+   (BeatBorder listens to Spotify and Apple Music only, to find the beat; nothing is recorded or saved).
 
 ## Windows (preview)
 
-Rimshot also runs on **Windows 10 (version 2004 or newer) and Windows 11**. Grab
-**Rimshot-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
-[Windows release](../../releases/tag/v1.2-windows), unzip it anywhere and run **Rimshot.exe**.
+BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**. Grab
+**BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
+[Windows release](../../releases/tag/v1.2-windows), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
 
 It lives in the tray next to the clock: click the icon to turn the light on or off, right-click it for
@@ -52,7 +52,7 @@ from Windows' media controls, and the beat from a capture of Spotify's or Apple 
 The Windows version is new and hasn't been tested on many PCs yet. If something's off, the log is
 under right-click → More → Open Log Folder.
 
-![Rimshot Windows 10 and 11 preview showing layered rim glow and system tray menu](docs/media/rimshot-windows-preview.png)
+![BeatBorder Windows 10 and 11 preview showing layered rim glow and system tray menu](docs/media/beatborder-windows-preview.png)
 
 ## Using it
 
@@ -64,10 +64,10 @@ under right-click → More → Open Log Folder.
   and Reduce Flashing. It works with the keyboard and VoiceOver.
 - Keep it in the Dock (right-click → Options → Keep in Dock) and click the Dock icon to toggle too.
 
-![Rimshot macOS UI: Welcome window, Settings window, Menu bar, and Liquid Glass Mini Player](docs/media/rimshot-mac-ui.png)
+![BeatBorder macOS UI: Welcome window, Settings window, Menu bar, and Liquid Glass Mini Player](docs/media/beatborder-mac-ui.png)
 
 **Music source.** Automatic follows whichever app is playing (the one that started last if both
-are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, Rimshot asks to read
+are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, BeatBorder asks to read
 Apple Music only once you actually play something in it.
 
 **Animation.** Music Sync pulses with the beat. With nothing playing for a few seconds it settles
@@ -97,7 +97,7 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
 
 ## How it works
 
-![Rimshot audio-to-photons pipeline diagram](docs/media/rimshot-how-it-works.png)
+![BeatBorder audio-to-photons pipeline diagram](docs/media/beatborder-how-it-works.png)
 
 - **Audio**: a private Core Audio process tap on Spotify and Apple Music only (macOS 26), analysed in
   memory with an FFT. Capture runs only while one of them is actually playing. Kicks come from
@@ -125,14 +125,14 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
 
 ### Perceptual OKLab Album Color Matching
 
-Rimshot extracts wide-gamut Display P3 clusters in OKLab rather than forcing raw hue histograms into
+BeatBorder extracts wide-gamut Display P3 clusters in OKLab rather than forcing raw hue histograms into
 blown-out neons — keeping deep blues deep, golds warm, and multi-color covers cleanly balanced:
 
-![Comparison of old hue histogram extraction versus new perceptual OKLab album color clustering across 14 album covers](docs/media/rimshot-palette-comparison.png)
+![Comparison of old hue histogram extraction versus new perceptual OKLab album color clustering across 14 album covers](docs/media/beatborder-palette-comparison.png)
 
 ## Build from source
 
-Windows: `dotnet publish windows/Rimshot.Windows.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
+Windows: `dotnet publish windows/BeatBorder.Windows.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
 (.NET 8 SDK; it builds on a Mac too).
 
 Mac:
@@ -140,8 +140,8 @@ Mac:
 Needs the Xcode Command Line Tools only.
 
 ```sh
-./build.sh       # builds build/Rimshot.app
-./package.sh     # builds a universal (Apple silicon + Intel) dist/Rimshot.zip
+./build.sh       # builds build/BeatBorder.app
+./package.sh     # builds a universal (Apple silicon + Intel) dist/BeatBorder.zip
 ./beatbench.sh   # offline beat-sync bench (no audio permission needed); `./beatbench.sh check` fails on regressions
 ```
 

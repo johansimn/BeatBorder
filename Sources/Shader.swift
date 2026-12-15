@@ -6,7 +6,7 @@
 /// `origin` is where the strip sits on the screen, `size` is the whole screen.
 ///
 /// Colours come from a 256-stop palette ring (`lut`) that the CPU builds and blends in OKLab, so
-/// what's on screen is exactly the palette Rimshot chose, with perceptual blends between colours.
+/// what's on screen is exactly the palette BeatBorder chose, with perceptual blends between colours.
 let glowShaderSource = """
 #include <metal_stdlib>
 using namespace metal;

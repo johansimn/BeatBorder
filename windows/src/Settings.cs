@@ -5,7 +5,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 public enum AnimationMode { MusicSync, Flow, Idle, Still }
 public enum ColorStyle { TrueMatch, Vibrant }
@@ -91,7 +91,7 @@ static class Names
     };
 }
 
-/// Everything Rimshot remembers, saved as JSON in %APPDATA%\Rimshot\settings.json. A published
+/// Everything BeatBorder remembers, saved as JSON in %APPDATA%\BeatBorder\settings.json. A published
 /// instance is never changed again (Update makes a copy), so the render and audio threads can read
 /// `Settings.Current` at any time without locks.
 public sealed record SettingsData
@@ -134,7 +134,7 @@ static class Settings
     {
         get
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rimshot");
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BeatBorder");
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -190,7 +190,7 @@ static class Log
         {
             lock (gate)
             {
-                var path = Path.Combine(Settings.Folder, "rimshot.log");
+                var path = Path.Combine(Settings.Folder, "beatborder.log");
                 var info = new FileInfo(path);
                 if (info.Exists && info.Length > 512 * 1024) info.Delete();
                 File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {message}{Environment.NewLine}");

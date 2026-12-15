@@ -10,7 +10,7 @@ enum ColorGamut {
 /// OKLab / OKLCh (Björn Ottosson's perceptual colour space). Distances, blends and lightness here
 /// match how colours look: a blue and a yellow at the same L look equally bright, a blend between two
 /// hues stays colourful instead of passing through grey, and "same hue, brighter" keeps the hue a
-/// person would name. Rimshot runs in wide-gamut Display P3 and extended linear light here so Mac
+/// person would name. BeatBorder runs in wide-gamut Display P3 and extended linear light here so Mac
 /// Retina / XDR hues stay intact without clipping to sRGB.
 struct OKLab: Equatable {
     var L: Float, a: Float, b: Float

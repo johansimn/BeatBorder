@@ -159,7 +159,7 @@ final class BeatDetector: @unchecked Sendable {
     /// Keep the tempo but re-learn where the beat falls (a seek, or playback resumed).
     func resetPhase() { phaseResetRequested.store(true, ordering: .releasing) }
 
-    /// Per-hop feature capture for tuning (`defaults write local.rimshot.app debugOnsets -bool true`).
+    /// Per-hop feature capture for tuning (`defaults write local.beatborder.app debugOnsets -bool true`).
     /// Never captures audio, only the numbers below.
     static let debugEnabled = UserDefaults.standard.bool(forKey: "debugOnsets")
     /// Read once here (main thread) so the audio thread never touches UserDefaults.

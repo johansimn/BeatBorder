@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// One clock for everything: QueryPerformanceCounter in seconds. WASAPI stamps its buffers on the
 /// same counter, so beats and frames compare directly.

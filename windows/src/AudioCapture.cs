@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using NAudio.Wave;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 public enum MusicApp { Spotify, AppleMusic }
 
@@ -52,7 +52,7 @@ sealed class AudioCapture : IDisposable
 
     public AudioCapture()
     {
-        thread = new Thread(Run) { IsBackground = true, Name = "Rimshot audio" };
+        thread = new Thread(Run) { IsBackground = true, Name = "BeatBorder audio" };
         thread.SetApartmentState(ApartmentState.MTA);
         thread.Start();
     }

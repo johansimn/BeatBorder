@@ -4,7 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 
-namespace Rimshot;
+namespace BeatBorder;
 
 /// Owns the animation state (gradient rotation, palette crossfades, beat envelope). A port of the Mac
 /// app's LightEngine.swift. `Frame` runs on the render thread only; the palette setters may be called
