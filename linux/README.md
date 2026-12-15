@@ -14,9 +14,10 @@ draws the same Lumn and neon rim lighting as the Mac and Windows versions.
 - **Animation modes:** Music Sync (beat-synced neon rim with equalizer edges, moving lights,
   accents and kick drops), **Lumn** (wide, soft two-color 60/40 album wash that swells with the
   beat), Flow, Calm and Still.
-- **Colors:** True Match and Vibrant OKLab album palettes shaped with the same rules as the Mac
-  and Windows apps. Includes the **Use accent colors on white covers** option for True Match,
-  Custom gradient, and the built-in Sunset, Ocean, Neon, Aurora and Moonlight presets.
+- **Colors:** True Match, Vibrant and **True Whites & Blacks** OKLab album palettes shaped with
+  the same rules as the Mac and Windows apps (true white and true black are kept exact in the last
+  mode). Includes the **Use accent colors on white covers** option for True Match, Custom gradient,
+  and the built-in Sunset, Ocean, Neon, Aurora, Moonlight, True White and True Black presets.
 - **Beat sync:** 24-band equalizer, tempo/phase lock, predictive beat grid, soft Lumn attack,
   WCAG 2.3.1 flash limiting (at most three flashes per second), Reduce Flashing, Beat Punch
   (0 disables flashes) and Beat Timing from -100 to +300 ms with 5 ms Earlier/Later steps.
@@ -153,7 +154,8 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ```
 
 Covered areas: settings defaults and Windows-key migration, menu labels/checks/actions and color
-swatches, OKLab math and palette parity (True Match, Vibrant, white-cover accents, fallback),
+swatches, OKLab math and palette parity (True Match, Vibrant, True Whites & Blacks, exact
+white/black presets and helpers, white-cover accents, fallback),
 deterministic album clustering, synthetic kick detection and timing/latency stamps, tempo lock,
 24-band output, light engine beat pulses, Lumn 60/40 ring and soft swell, flash limiting,
 quality frame rates, rim raster invariants and premultiplied pixel output, PNG round-trip,

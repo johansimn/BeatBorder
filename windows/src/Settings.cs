@@ -8,8 +8,8 @@ using System.Text.Json.Serialization;
 namespace BeatBorder;
 
 public enum AnimationMode { MusicSync, Lumn, Flow, Idle, Still }
-public enum ColorStyle { TrueMatch, Vibrant }
-public enum ColorSource { Album, Custom, Sunset, Ocean, Neon, Aurora, Mono }
+public enum ColorStyle { TrueMatch, Vibrant, TrueNeutrals }
+public enum ColorSource { Album, Custom, Sunset, Ocean, Neon, Aurora, Mono, TrueWhite, TrueBlack }
 public enum Quality { Low, Normal, Extreme }
 public enum MusicSource { Automatic, Spotify, AppleMusic }
 public enum DisplayScope { All, Main }
@@ -51,7 +51,19 @@ static class Names
         AnimationMode.Idle => 0.012, _ => 0,
     };
 
-    public static string Title(this ColorStyle s) => s == ColorStyle.TrueMatch ? "True Match" : "Vibrant";
+    public static string Title(this ColorStyle s) => s switch
+    {
+        ColorStyle.TrueMatch => "True Match",
+        ColorStyle.Vibrant => "Vibrant",
+        _ => "True Whites & Blacks",
+    };
+
+    public static string Subtitle(this ColorStyle s) => s switch
+    {
+        ColorStyle.TrueMatch => "Faithful wide-gamut album colors without white haze",
+        ColorStyle.Vibrant => "Vivid, high-chroma color boost across the border",
+        _ => "Faithful album colors with pure white and true black preserved exactly",
+    };
 
     public static string Title(this ColorSource s) => s switch
     {
@@ -61,7 +73,9 @@ static class Names
         ColorSource.Ocean => "Ocean",
         ColorSource.Neon => "Neon",
         ColorSource.Aurora => "Aurora",
-        _ => "Moonlight",
+        ColorSource.Mono => "Moonlight",
+        ColorSource.TrueWhite => "True White",
+        _ => "True Black",
     };
 
     public static Vector3[]? Preset(this ColorSource s)
@@ -74,6 +88,8 @@ static class Names
             ColorSource.Neon => new[] { c(0xFF00E5), c(0x00F0FF), c(0x7B2FFF), c(0xFF2E63) },
             ColorSource.Aurora => new[] { c(0x00FFA3), c(0x03E1FF), c(0xDC1FFF), c(0x00FF6A) },
             ColorSource.Mono => new[] { c(0x9BB4FF), c(0x6E8EFF), c(0xC2D1FF), c(0x88A5FF) },
+            ColorSource.TrueWhite => new[] { c(0xFFFFFF) },
+            ColorSource.TrueBlack => new[] { c(0x000000) },
             _ => null,
         };
     }

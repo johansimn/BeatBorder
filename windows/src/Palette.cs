@@ -21,10 +21,12 @@ static class Palette
         public Region(OKLab lab, float share, bool isWhite = false) { Lab = lab; Share = share; IsWhite = isWhite; }
     }
 
-    public static (List<Region> trueMatch, List<Region> vibrant) ExtractBoth(Bitmap image)
+    public static (List<Region> trueMatch, List<Region> vibrant, List<Region> trueNeutrals) ExtractBoth(Bitmap image)
     {
         var analysed = Analyse(image);
-        return (Lights(analysed, ColorStyle.TrueMatch), Lights(analysed, ColorStyle.Vibrant));
+        return (Lights(analysed, ColorStyle.TrueMatch),
+                Lights(analysed, ColorStyle.Vibrant),
+                Lights(analysed, ColorStyle.TrueNeutrals));
     }
 
     /// The cover's colour regions (deterministic weighted k-means in OKLab), largest first.
@@ -188,9 +190,12 @@ static class Palette
         float chromaticShare = chromatic.Sum(r => r.Share);
         Region? dominantChromatic = chromatic.Count > 0 ? chromatic.OrderByDescending(r => r.Share).First() : null;
 
-        return style == ColorStyle.Vibrant
-            ? ShapeVibrant(picked, chromatic, chromaticShare)
-            : ShapeTrueMatch(picked, chromaticShare, dominantChromatic);
+        return style switch
+        {
+            ColorStyle.Vibrant => ShapeVibrant(picked, chromatic, chromaticShare),
+            ColorStyle.TrueNeutrals => ShapeTrueNeutrals(picked, chromaticShare, dominantChromatic),
+            _ => ShapeTrueMatch(picked, chromaticShare, dominantChromatic),
+        };
     }
 
     static List<Region> ShapeTrueMatch(List<Region> picked, float chromaticShare, Region? dominantChromatic)
@@ -241,6 +246,73 @@ static class Palette
                 else
                 {
                     // Truly monochrome artwork: clean cool slate instead of stark white glare.
+                    float L = Math.Max(0.26f, Math.Min(0.56f, 0.22f + c.L * 0.38f));
+                    color = OKLab.Lch(L, Math.Max(c.Chroma, 0.035f), 4.25f).GamutMapped();
+                }
+            }
+            else
+            {
+                float h = c.Hue, L = c.L;
+                if (L < 0.30f) L = 0.24f + (L / 0.30f) * 0.10f;
+                if (L > 0.78f) L = 0.78f - (L - 0.78f) * 0.40f;
+                float room = OKLab.MaxChroma(L, h);
+                float C = Math.Min(room, Math.Max(c.Chroma * 1.12f, c.Chroma));
+                color = OKLab.Lch(L, C, h).GamutMapped();
+            }
+            return new Region(color, share, isWhite);
+        }).ToList();
+    }
+
+    /// True Whites & Blacks: faithful album colors, with near-white and near-black regions snapped
+    /// to exact pure white / pure black instead of being tinted or lifted.
+    static List<Region> ShapeTrueNeutrals(List<Region> picked, float chromaticShare, Region? dominantChromatic)
+    {
+        var working = picked.ToList();
+        if (chromaticShare >= 0.04f)
+        {
+            float neutralShare = 1 - chromaticShare;
+            if (neutralShare > 0.25f)
+            {
+                float neutralScale = 0.20f / neutralShare, colorScale = 0.80f / chromaticShare;
+                for (int i = 0; i < working.Count; i++)
+                {
+                    var r = working[i];
+                    r.Share *= r.Lab.Chroma < 0.035f ? neutralScale : colorScale;
+                    working[i] = r;
+                }
+            }
+        }
+        float total = Math.Max(working.Sum(r => r.Share), 1e-6f);
+        working = SortAroundHueWheel(working);
+
+        return working.Select(region =>
+        {
+            float share = region.Share / total;
+            var c = region.Lab;
+            bool isWhite = c.L >= 0.80f && c.Chroma < 0.045f;
+            if (c.L >= 0.92f && c.Chroma <= 0.03f) return new Region(new OKLab(1, 0, 0), share, true);
+            if (c.L <= 0.08f && c.Chroma <= 0.03f) return new Region(new OKLab(0, 0, 0), share, false);
+            OKLab color;
+            if (c.Chroma < 0.035f)
+            {
+                if (dominantChromatic is Region tint && chromaticShare >= 0.04f)
+                {
+                    float h = tint.Lab.Hue;
+                    if (c.L < 0.35f)
+                    {
+                        float L = Math.Max(0.22f, Math.Min(0.34f, 0.18f + c.L * 0.42f));
+                        float C = Math.Min(OKLab.MaxChroma(L, h), Math.Max(c.Chroma, 0.045f));
+                        color = OKLab.Lch(L, C, h).GamutMapped();
+                    }
+                    else
+                    {
+                        float L = Math.Min(0.52f, Math.Max(0.32f, c.L * 0.56f));
+                        float C = Math.Min(OKLab.MaxChroma(L, h), Math.Max(c.Chroma, 0.055f));
+                        color = OKLab.Lch(L, C, h).GamutMapped();
+                    }
+                }
+                else
+                {
                     float L = Math.Max(0.26f, Math.Min(0.56f, 0.22f + c.L * 0.38f));
                     color = OKLab.Lch(L, Math.Max(c.Chroma, 0.035f), 4.25f).GamutMapped();
                 }
@@ -383,6 +455,8 @@ static class Palette
         var labs = colours.Select(c =>
         {
             var lab = OKLab.FromSrgb(c);
+            if (lab.L >= 0.97f && lab.Chroma <= 0.012f) return new OKLab(1, 0, 0);
+            if (lab.L <= 0.03f && lab.Chroma <= 0.012f) return new OKLab(0, 0, 0);
             if (style != ColorStyle.Vibrant) return lab.GamutMapped();
             if (lab.Chroma < 0.035f)
             {
@@ -412,6 +486,8 @@ static class Palette
     public static Vector3 Glowing(Vector3 colour, ColorStyle style)
     {
         var c = OKLab.FromSrgb(colour);
+        if (c.L >= 0.97f && c.Chroma <= 0.012f) return Vector3.One;
+        if (c.L <= 0.03f && c.Chroma <= 0.012f) return Vector3.Zero;
         float minL = style == ColorStyle.Vibrant ? 0.36f : 0.26f;
         if (c.L >= minL && style == ColorStyle.TrueMatch) return c.GamutMapped().Srgb;
         float L = Math.Max(c.L, minL);

@@ -31,12 +31,22 @@ sealed class NowPlayingMonitor : IDisposable
     public Bitmap? Artwork { get; private set; }
     public List<Palette.Region> AlbumTrueMatch { get; private set; } = new();
     public List<Palette.Region> AlbumVibrant { get; private set; } = new();
+    public List<Palette.Region> AlbumTrueNeutrals { get; private set; } = new();
 
     /// The album palette for the selected color style, with BeatBorder's optional white-cover
-    /// accent palette applied. Matches NowPlayingMonitor.displayPalette on macOS.
-    public List<Palette.Region> DisplayPalette(ColorStyle style) =>
-        Palette.AccentPalette(style == ColorStyle.Vibrant ? AlbumVibrant : AlbumTrueMatch,
-                              Settings.Current.WhiteCoverAccents);
+    /// accent palette applied for True Match. Matches NowPlayingMonitor.displayPalette on macOS.
+    public List<Palette.Region> DisplayPalette(ColorStyle style)
+    {
+        var raw = style switch
+        {
+            ColorStyle.Vibrant => AlbumVibrant,
+            ColorStyle.TrueNeutrals => AlbumTrueNeutrals,
+            _ => AlbumTrueMatch,
+        };
+        return style == ColorStyle.TrueMatch
+            ? Palette.AccentPalette(raw, Settings.Current.WhiteCoverAccents)
+            : raw;
+    }
     /// A music app has a media session, playing or not.
     public MusicApp? SessionApp { get; private set; }
 
@@ -135,7 +145,7 @@ sealed class NowPlayingMonitor : IDisposable
         var sessionApp = pick != null ? AppFor(pick.SourceAppUserModelId) : null;
 
         Bitmap? loadedArt = null;
-        List<Palette.Region>? loadedTrueMatch = null, loadedVibrant = null;
+        List<Palette.Region>? loadedTrueMatch = null, loadedVibrant = null, loadedTrueNeutrals = null;
         bool clearArtwork = false;
         if (artworkKey != track?.Key)
         {
@@ -144,11 +154,12 @@ sealed class NowPlayingMonitor : IDisposable
                 var art = await LoadArtwork(props);
                 if (art != null)
                 {
-                    var (tm, vib) = await Task.Run(() => Palette.ExtractBoth(art));
+                    var (tm, vib, tn) = await Task.Run(() => Palette.ExtractBoth(art));
                     artworkKey = track.Key;
                     loadedArt = art;
                     loadedTrueMatch = tm;
                     loadedVibrant = vib;
+                    loadedTrueNeutrals = tn;
                 }
                 else clearArtwork = true;   // keep the old key so a transient failure retries
             }
@@ -168,6 +179,7 @@ sealed class NowPlayingMonitor : IDisposable
                 Artwork = loadedArt;
                 AlbumTrueMatch = loadedTrueMatch!;
                 AlbumVibrant = loadedVibrant!;
+                AlbumTrueNeutrals = loadedTrueNeutrals!;
                 changed = true;
             }
             else if (clearArtwork)
@@ -177,6 +189,7 @@ sealed class NowPlayingMonitor : IDisposable
                 Artwork = null;
                 AlbumTrueMatch = new();
                 AlbumVibrant = new();
+                AlbumTrueNeutrals = new();
                 changed = true;
             }
             if (track != Track || sessionApp != SessionApp) changed = true;

@@ -50,6 +50,7 @@ static class Program
         {
             TestColorScience();
             TestAccentPalette();
+            TestTrueNeutralsAndPresets();
             TestLumnRing();
             TestFlashGovernor();
             TestRimRaster();
@@ -115,6 +116,54 @@ static class Program
         Check(ReferenceEquals(Palette.AccentPalette(tinyAccent, true), tinyAccent), "tiny accents (<1%) leave palette unchanged");
         var noAccent = new List<Palette.Region> { Reg(0xF7F5F0, 0.8f, true), Reg(0x202020, 0.2f) };
         Check(ReferenceEquals(Palette.AccentPalette(noAccent, true), noAccent), "white + neutral leaves palette unchanged");
+    }
+
+    static void TestTrueNeutralsAndPresets()
+    {
+        Check(Enum.GetValues<ColorStyle>().Length == 3, "three color styles");
+        Check(ColorStyle.TrueMatch.Title() == "True Match", "True Match title");
+        Check(ColorStyle.Vibrant.Title() == "Vibrant", "Vibrant title");
+        Check(ColorStyle.TrueNeutrals.Title() == "True Whites & Blacks", "True Whites & Blacks title");
+        Check(ColorStyle.TrueNeutrals.Subtitle() == "Faithful album colors with pure white and true black preserved exactly",
+              "True Whites & Blacks subtitle");
+        Check(ColorSource.TrueWhite.Title() == "True White" && ColorSource.TrueBlack.Title() == "True Black",
+              "true white/black preset titles");
+        var whitePreset = ColorSource.TrueWhite.Preset();
+        var blackPreset = ColorSource.TrueBlack.Preset();
+        Check(whitePreset != null && whitePreset.Length == 1 && ColorMath.ToHex(whitePreset[0]) == "#FFFFFF",
+              "True White preset is exact #FFFFFF");
+        Check(blackPreset != null && blackPreset.Length == 1 && ColorMath.ToHex(blackPreset[0]) == "#000000",
+              "True Black preset is exact #000000");
+
+        var white = new Palette.Region(new OKLab(0.99f, 0, 0), 0.35f, true);
+        var black = new Palette.Region(new OKLab(0.01f, 0, 0), 0.25f, false);
+        var colour = new Palette.Region(Lab(0x8E3C81), 0.40f);
+        var regions = new List<Palette.Region> { white, black, colour };
+        var tn = Palette.Lights(regions, ColorStyle.TrueNeutrals);
+        Check(tn.Any(r => r.Lab.L >= 0.999f && r.Lab.Chroma <= 1e-5f && ColorMath.ToHex(r.Lab.Srgb) == "#FFFFFF"),
+              "True Whites & Blacks keeps pure white exact");
+        Check(tn.Any(r => r.Lab.L <= 0.001f && r.Lab.Chroma <= 1e-5f && ColorMath.ToHex(r.Lab.Srgb) == "#000000"),
+              "True Whites & Blacks keeps true black exact");
+        Near(tn.Sum(r => r.Share), 1.0, 1e-5, "True Whites & Blacks shares sum to one");
+        var tm = Palette.Lights(regions, ColorStyle.TrueMatch);
+        var coloredTn = tn.OrderByDescending(r => r.Share).First();
+        var coloredTm = tm.OrderByDescending(r => r.Share).First();
+        Check(ColorMath.HueGap(coloredTn.Lab.Hue, coloredTm.Lab.Hue) < 1e-4f,
+              "True Whites & Blacks keeps True Match hue on colour");
+        Check(!tm.Any(r => r.Lab.L >= 0.999f && r.Lab.Chroma <= 1e-5f),
+              "True Match still shapes neutrals");
+
+        foreach (var style in Enum.GetValues<ColorStyle>())
+        {
+            var blend = Palette.Blendable(new[] { Hex(0xFFFFFF), Hex(0x000000), Hex(0xFF0000) }, style);
+            Check(blend.Count >= 2 && ColorMath.ToHex(blend[0]) == "#FFFFFF" && ColorMath.ToHex(blend[1]) == "#000000",
+                  $"Blendable keeps exact white/black in {style}");
+            Check(ColorMath.ToHex(Palette.Glowing(Hex(0xFFFFFF), style)) == "#FFFFFF",
+                  $"Glowing keeps exact white in {style}");
+            Check(ColorMath.ToHex(Palette.Glowing(Hex(0x000000), style)) == "#000000",
+                  $"Glowing keeps exact black in {style}");
+        }
+        Check(new SettingsData().ColorStyle == ColorStyle.Vibrant, "default color style unchanged");
     }
 
     static void TestLumnRing()

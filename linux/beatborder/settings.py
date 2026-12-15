@@ -72,11 +72,17 @@ class AnimationMode:
 class ColorStyle:
     TRUE_MATCH = "trueMatch"
     VIBRANT = "vibrant"
-    ALL = (TRUE_MATCH, VIBRANT)
-    TITLES = {TRUE_MATCH: "True Match", VIBRANT: "Vibrant"}
+    TRUE_NEUTRALS = "trueNeutrals"
+    ALL = (TRUE_MATCH, VIBRANT, TRUE_NEUTRALS)
+    TITLES = {
+        TRUE_MATCH: "True Match",
+        VIBRANT: "Vibrant",
+        TRUE_NEUTRALS: "True Whites & Blacks",
+    }
     SUBTITLES = {
         TRUE_MATCH: "Faithful wide-gamut album colors without white haze",
         VIBRANT: "Vivid, high-chroma color boost across the border",
+        TRUE_NEUTRALS: "Faithful album colors with pure white and true black preserved exactly",
     }
 
     @classmethod
@@ -96,7 +102,9 @@ class ColorSource:
     NEON = "neon"
     AURORA = "aurora"
     MONO = "mono"
-    ALL = (ALBUM, CUSTOM, SUNSET, OCEAN, NEON, AURORA, MONO)
+    TRUE_WHITE = "trueWhite"
+    TRUE_BLACK = "trueBlack"
+    ALL = (ALBUM, CUSTOM, SUNSET, OCEAN, NEON, AURORA, MONO, TRUE_WHITE, TRUE_BLACK)
     TITLES = {
         ALBUM: "Album Art",
         CUSTOM: "Custom Gradient",
@@ -105,6 +113,8 @@ class ColorSource:
         NEON: "Neon",
         AURORA: "Aurora",
         MONO: "Moonlight",
+        TRUE_WHITE: "True White",
+        TRUE_BLACK: "True Black",
     }
     PRESETS = {
         SUNSET: (0xFF5E62, 0xFF9966, 0xFFC371, 0xFF4E8A),
@@ -112,6 +122,8 @@ class ColorSource:
         NEON: (0xFF00E5, 0x00F0FF, 0x7B2FFF, 0xFF2E63),
         AURORA: (0x00FFA3, 0x03E1FF, 0xDC1FFF, 0x00FF6A),
         MONO: (0x9BB4FF, 0x6E8EFF, 0xC2D1FF, 0x88A5FF),
+        TRUE_WHITE: (0xFFFFFF,),
+        TRUE_BLACK: (0x000000,),
     }
 
     @classmethod
