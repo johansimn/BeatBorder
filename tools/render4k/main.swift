@@ -368,6 +368,7 @@ struct MockBackdrop {
     var badgeTitle: String = "Music Sync · 128 BPM · OKLab Vibrant"
     var badgeDetail: String = "Beat punches, prism comets and drop bursts"
     var showEQ: Bool = false
+    var fpsLabel: String = "4K · 60 FPS"
     var heroColors: [Color] = [Color(red: 0.35, green: 0.30, blue: 1.0), Color(red: 0.95, green: 0.30, blue: 0.65)]
 }
 
@@ -508,7 +509,7 @@ struct MockPlayerWindow: View {
                         .tracking(4)
                         .foregroundStyle(.white.opacity(0.58))
                     Spacer()
-                    Text("4K · 60 FPS")
+                    Text(backdrop.fpsLabel)
                         .font(.system(size: 25, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.42))
                 }
@@ -1094,6 +1095,17 @@ func lumnStyle() -> RimStyle {
     try writeJPEG(hero, to: "\(outDir)/beatborder-hero-4k.jpg")
     print("wrote beatborder-hero-4k.png and .jpg")
 
+    let constellationBackdrop = MockBackdrop(title: "Constellation", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                                             badgeTitle: "Constellation · 120 FPS",
+                                             badgeDetail: "Linked stars twinkle, flare and pulse around the rim",
+                                             fpsLabel: "4K · 120 FPS")
+    var constellationStyle = RimStyle(mode: .constellation, paletteA: [0x7F5AF0, 0xFF5CC8, 0x38BDF8, 0xA78BFA],
+                                      eqAmount: 0, streaks: 0, pulseDepth: 0.75, intensity: 1.0, phaseSpeed: 0.035, travelSpeed: 0.075, dropStrength: 0.2)
+    constellationStyle.paletteB = nil
+    guard let constellation = stillImage(compositor: comp, backdrop: constellationBackdrop, style: constellationStyle, at: 4.0) else { return }
+    try writePNG(constellation, to: "\(outDir)/beatborder-constellation-4k.png")
+    print("wrote beatborder-constellation-4k.png")
+
     let lumnBackdrop = MockBackdrop(title: "Lumn", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                     badgeTitle: "Lumn · 60/40 OKLab Wash",
                                     badgeDetail: "Wide ambient wash that swells with each beat")
@@ -1217,7 +1229,8 @@ func sections(for video: String) -> [VideoSection] {
         return [VideoSection(duration: 8.0, style: style,
                              backdrop: MockBackdrop(title: "Constellation", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                                     badgeTitle: "Constellation · 120 FPS",
-                                                    badgeDetail: "Linked stars twinkle, flare and pulse around the rim"))]
+                                                    badgeDetail: "Linked stars twinkle, flare and pulse around the rim",
+                                                    fpsLabel: "4K · 120 FPS"))]
     default:
         return []
     }
