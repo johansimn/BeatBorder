@@ -684,30 +684,46 @@ struct BeatDiagramCard: View {
     let bullets: [(String, String)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            Capsule().fill(accent).frame(width: 250, height: 9)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.system(size: 48, weight: .heavy)).foregroundStyle(.white)
-                Text(tag).font(.system(size: 26, weight: .bold)).tracking(1.6).foregroundStyle(accent)
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 18) {
+                Capsule().fill(accent).frame(width: 180, height: 10)
+                Text(tag).font(.system(size: 40, weight: .bold)).tracking(1.5).foregroundStyle(accent)
+                Spacer()
             }
-            VStack(spacing: 20) {
+            Text(title)
+                .font(.system(size: 78, weight: .heavy))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            VStack(spacing: 16) {
                 ForEach(bullets.indices, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(bullets[i].0).font(.system(size: 33, weight: .bold)).foregroundStyle(.white)
-                        Text(bullets[i].1).font(.system(size: 25, weight: .regular)).foregroundStyle(.white.opacity(0.66))
-                            .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .center, spacing: 18) {
+                        Circle().fill(accent).frame(width: 16, height: 16)
+                        Text(bullets[i].0)
+                            .font(.system(size: 56, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 470, alignment: .leading)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text(bullets[i].1)
+                            .font(.system(size: 46, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 18)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(26)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.05)))
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.055)))
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(36)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 34, style: .continuous).fill(Color(red: 0.07, green: 0.085, blue: 0.15)))
-        .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).stroke(accent.opacity(0.5), lineWidth: 3))
+        .background(RoundedRectangle(cornerRadius: 36, style: .continuous).fill(Color(red: 0.07, green: 0.085, blue: 0.15)))
+        .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous).stroke(accent.opacity(0.55), lineWidth: 4))
     }
 }
 
@@ -718,52 +734,58 @@ struct BeatHowItWorksView: View {
     private let green = Color(red: 0.31, green: 0.90, blue: 0.66)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 46) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("How BeatBorder Works — Audio to Photons")
-                    .font(.system(size: 96, weight: .heavy)).foregroundStyle(.white)
-                Text("Private system-audio tap on Spotify and Apple Music only. Memory-only FFT. OKLab album colors. One Metal shader along the rim.")
-                    .font(.system(size: 34, weight: .medium)).foregroundStyle(.white.opacity(0.68))
+        VStack(alignment: .leading, spacing: 34) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("How BeatBorder Works")
+                    .font(.system(size: 140, weight: .heavy))
+                    .foregroundStyle(.white)
+                Text("Private audio tap · beat timing · OKLab colors · one Metal shader")
+                    .font(.system(size: 50, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
             }
-            HStack(alignment: .top, spacing: 32) {
-                BeatDiagramCard(title: "1. Audio Tap", tag: "SPOTIFY + APPLE MUSIC ONLY", accent: cyan, bullets: [
-                    ("Process Tap", "A private Core Audio tap captures only the player's sound while it is playing. No microphone. Nothing recorded or saved."),
-                    ("In-Memory FFT", "Audio is analysed live in memory. Capture stops the moment the music stops."),
-                    ("Permission First", "The welcome window asks only when you press a button. Nothing is read until then."),
-                ])
-                BeatDiagramCard(title: "2. Beat & Tempo", tag: "SUB-MILLISECOND KICK TIMING", accent: purple, bullets: [
-                    ("Kick Detection", "Spectral flux in the 40–150 Hz band against an adaptive threshold, confirmed by energy in the kick band."),
-                    ("Tempo Lock", "Autocorrelation scores half-bar and bar patterns so 3:2 and octave errors lose; a comb sets the phase."),
-                    ("Output Latency", "Kicks are timed in the waveform and fired on the frame closest to the beat, following device latency."),
-                ])
-                BeatDiagramCard(title: "3. OKLab Colors", tag: "TRUE HUE AT PEAK LIGHTNESS", accent: pink, bullets: [
-                    ("Album Art Clusters", "The cover is clustered in OKLab into real color regions weighted by size and colorfulness."),
-                    ("256-Stop Ring", "Colors are blended in OKLab and uploaded once per palette change; song changes crossfade the whole rim."),
-                    ("True Match · Vibrant", "Palette rules keep deep blues deep, turn browns to amber, and give white covers a soft tinted white."),
-                ])
-                BeatDiagramCard(title: "4. Metal Drawing", tag: "EDGE STRIPS + NOTCH · 120 FPS", accent: green, bullets: [
-                    ("Edge Strips", "The shader only touches strips along the screen edges and around the notch, with idle sleep between songs."),
-                    ("Lumn & Constellation", "Mode 1 is a wide 60/40 ambient wash. Mode 2 adds a deterministic field of linked, twinkling stars and a shooting star."),
-                    ("Safe Flashing", "Never more than three flashes a second. Beat Punch at 0 means no beat flashes at all."),
-                ])
+            VStack(spacing: 30) {
+                HStack(alignment: .top, spacing: 30) {
+                    BeatDiagramCard(title: "1. Audio Tap", tag: "SPOTIFY + APPLE MUSIC ONLY", accent: cyan, bullets: [
+                        ("Process tap", "Private Core Audio capture in memory."),
+                        ("Live FFT", "Capture stops when the music stops."),
+                        ("Permission first", "Asked only when you press the button."),
+                    ])
+                    BeatDiagramCard(title: "2. Beat & Tempo", tag: "SUB-MILLISECOND KICK TIMING", accent: purple, bullets: [
+                        ("Kick detection", "40–150 Hz spectral flux + adaptive threshold."),
+                        ("Tempo lock", "Autocorrelation + comb phase, bar-aware."),
+                        ("Output latency", "Fired on the frame closest to the beat."),
+                    ])
+                }
+                .frame(height: 640)
+                HStack(alignment: .top, spacing: 30) {
+                    BeatDiagramCard(title: "3. OKLab Colors", tag: "TRUE HUE AT PEAK LIGHTNESS", accent: pink, bullets: [
+                        ("Album clusters", "Weighted by size and colorfulness."),
+                        ("256-stop ring", "Blended in OKLab and crossfaded per song."),
+                        ("True Match · Vibrant", "Deep blues stay deep. Browns turn amber."),
+                    ])
+                    BeatDiagramCard(title: "4. Metal Drawing", tag: "EDGE STRIPS + NOTCH · 120 FPS", accent: green, bullets: [
+                        ("Edge strips", "Only edges and notch are drawn."),
+                        ("Lumn & Constellation", "Wide wash and linked star field."),
+                        ("Safe flashing", "Never more than 3 flashes a second."),
+                    ])
+                }
+                .frame(height: 640)
             }
-            .frame(height: 1060)
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Six Animation Modes — One Shared Engine")
-                    .font(.system(size: 40, weight: .heavy)).foregroundStyle(.white)
-                Text("Music Sync  ·  Constellation  ·  Lumn  ·  Flow  ·  Calm  ·  Still")
-                    .font(.system(size: 30, weight: .semibold)).foregroundStyle(.white.opacity(0.72))
-                Text("Windows 10/11 preview and Linux X11/XWayland preview run the same beat detector, light engine and album colors.")
-                    .font(.system(size: 27, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+            HStack(spacing: 16) {
+                Text("Music Sync · Constellation · Lumn · Flow · Calm · Still — same engine on macOS and the Windows/Linux previews")
+                    .font(.system(size: 42, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 38)
-            .padding(.vertical, 30)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Color(red: 0.07, green: 0.085, blue: 0.15)))
-            .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 2))
+            .padding(.horizontal, 34)
+            .padding(.vertical, 24)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(red: 0.07, green: 0.085, blue: 0.15)))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 2))
         }
-        .padding(.horizontal, 96)
-        .padding(.vertical, 60)
+        .padding(.horizontal, 90)
+        .padding(.vertical, 64)
         .frame(width: CGFloat(vw), height: CGFloat(vh), alignment: .center)
         .background(Color(red: 0.035, green: 0.045, blue: 0.085))
     }
@@ -780,82 +802,84 @@ struct BeatOKLabView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 44) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Perceptual OKLab Album Color Matching")
-                    .font(.system(size: 96, weight: .heavy)).foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 34) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Perceptual OKLab Album Colors")
+                    .font(.system(size: 140, weight: .heavy))
+                    .foregroundStyle(.white)
                 Text("Clustered in OKLab · blended per stop · shown exactly as chosen")
-                    .font(.system(size: 36, weight: .medium)).foregroundStyle(.white.opacity(0.68))
+                    .font(.system(size: 50, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
             }
-            HStack(spacing: 30) {
-                stepCard(number: "01", title: "Album Art", text: "Read the cover from Spotify or Apple Music and cluster it in OKLab, a perceptual color space.", accent: Color(red: 0.21, green: 0.78, blue: 1.0))
-                arrow
-                stepCard(number: "02", title: "Real Color Regions", text: "Weight clusters by area and colorfulness. Keep small vivid accents. Deep blues stay deep; browns become amber.", accent: Color(red: 0.65, green: 0.49, blue: 1.0))
-                arrow
-                stepCard(number: "03", title: "True Hue at Peak Lightness", text: "Each color becomes light at the lightness where the screen shows that hue most vividly.", accent: Color(red: 1.0, green: 0.37, blue: 0.64))
-                arrow
-                stepCard(number: "04", title: "256-Stop OKLab Ring", text: "The rim gradient is built and blended in OKLab on the CPU, then sampled by the Metal shader as one texture.", accent: Color(red: 0.31, green: 0.90, blue: 0.66))
+            HStack(alignment: .top, spacing: 28) {
+                stepCard(number: "01", title: "Album Art", text: "Read the cover and cluster it in OKLab.", accent: Color(red: 0.21, green: 0.78, blue: 1.0))
+                stepCard(number: "02", title: "Real Color Regions", text: "Weight by area and colorfulness. Keep vivid accents.", accent: Color(red: 0.65, green: 0.49, blue: 1.0))
+                stepCard(number: "03", title: "True Hue", text: "Show each hue at its most vivid lightness.", accent: Color(red: 1.0, green: 0.37, blue: 0.64))
+                stepCard(number: "04", title: "256-Stop Ring", text: "Blend in OKLab. Sample as one Metal texture.", accent: Color(red: 0.31, green: 0.90, blue: 0.66))
             }
-            .frame(height: 520)
-            VStack(alignment: .leading, spacing: 24) {
+            .frame(height: 720)
+            VStack(alignment: .leading, spacing: 20) {
                 Text("Sample Album Palettes → 256-Stop Rim Rings")
-                    .font(.system(size: 42, weight: .heavy)).foregroundStyle(.white)
-                ForEach(palettes.indices, id: \.self) { i in
+                    .font(.system(size: 56, weight: .heavy)).foregroundStyle(.white)
+                ForEach(palettes.indices.prefix(4), id: \.self) { i in
                     HStack(spacing: 26) {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 12) {
                             ForEach(palettes[i].indices, id: \.self) { j in
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
                                     .fill(palettes[i][j])
-                                    .frame(width: 132, height: 88)
+                                    .frame(width: 170, height: 108)
                             }
                         }
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 32, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.42))
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .font(.system(size: 42, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.45))
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .fill(LinearGradient(colors: palettes[i] + [palettes[i][0]], startPoint: .leading, endPoint: .trailing))
-                            .frame(height: 88)
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 2))
+                            .frame(height: 108)
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 3))
                     }
                 }
             }
             .padding(.horizontal, 38)
-            .padding(.vertical, 34)
+            .padding(.vertical, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Color(red: 0.07, green: 0.085, blue: 0.15)))
             .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 2))
         }
-        .padding(.horizontal, 96)
+        .padding(.horizontal, 90)
         .padding(.vertical, 56)
         .frame(width: CGFloat(vw), height: CGFloat(vh), alignment: .center)
         .background(Color(red: 0.035, green: 0.045, blue: 0.085))
     }
 
-    var arrow: some View {
-        Image(systemName: "arrow.right")
-            .font(.system(size: 44, weight: .bold))
-            .foregroundStyle(.white.opacity(0.40))
-    }
-
     func stepCard(number: String, title: String, text: String, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(number).font(.system(size: 34, weight: .bold, design: .monospaced)).foregroundStyle(accent)
-            Capsule().fill(accent).frame(width: 160, height: 8)
-            Text(title).font(.system(size: 48, weight: .heavy)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
-            Text(text).font(.system(size: 29, weight: .medium)).foregroundStyle(.white.opacity(0.68)).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
+            Text(number).font(.system(size: 82, weight: .bold, design: .monospaced)).foregroundStyle(accent)
+            Capsule().fill(accent).frame(width: 170, height: 10)
+            Text(title)
+                .font(.system(size: 72, weight: .heavy))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.65)
+            Text(text)
+                .font(.system(size: 48, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .lineSpacing(6)
+                .lineLimit(3)
+                .minimumScaleFactor(0.75)
             Spacer(minLength: 0)
             HStack(spacing: 12) {
                 ForEach(0..<6, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(accent.opacity(0.18 + 0.13 * Double((i * 2 + (Int(number) ?? 1)) % 4)))
-                        .frame(height: 68)
+                        .fill(accent.opacity(0.20 + 0.13 * Double((i * 2 + (Int(number) ?? 1)) % 4)))
+                        .frame(height: 64)
                 }
             }
         }
-        .padding(34)
+        .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 32, style: .continuous).fill(Color(red: 0.07, green: 0.085, blue: 0.15)))
-        .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).stroke(accent.opacity(0.5), lineWidth: 3))
+        .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).stroke(accent.opacity(0.55), lineWidth: 4))
     }
 }
 
