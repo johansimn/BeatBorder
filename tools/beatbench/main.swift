@@ -34,6 +34,7 @@ struct RunResult {
     var maxSwing: Float = 0
     var frames = 0
     var lumnFrames = 0
+    var constellationFrames = 0
     var maxPulse: Float = 0
 }
 
@@ -56,7 +57,7 @@ func run(_ tr: Track, hop: Int = hopSize, fps: Double = fps, latency: Double = s
     var wall = T0 + 1 / fps
     var start = 0
     var prevPulse: Float = 0, prevAccent: Float = 0, prevPulseDelta: Float = 0
-    let lumnRun = Settings.shared.mode == .lumn
+    let softRun = Settings.shared.mode == .lumn || Settings.shared.mode == .constellation
     var lastFlash = -100.0
     var lums: [(Double, Float)] = []
     var pendingResets = resets.sorted()
@@ -70,7 +71,7 @@ func run(_ tr: Track, hop: Int = hopSize, fps: Double = fps, latency: Double = s
             let dPulse = f.pulse - prevPulse
             // Lumn eases its pulse in over several frames, so detect the first rising frame of
             // each swell instead of requiring one-frame jump. Neon keeps the raw jump check.
-            let rising = lumnRun ? (dPulse > 0.02 && prevPulseDelta <= 0) : (dPulse > 0.12)
+            let rising = softRun ? (dPulse > 0.02 && prevPulseDelta <= 0) : (dPulse > 0.12)
             if rising {
                 if t - lastFlash < 0.1 { r.reattacks += 1 }
                 lastFlash = t
@@ -79,6 +80,7 @@ func run(_ tr: Track, hop: Int = hopSize, fps: Double = fps, latency: Double = s
             if f.accent - prevAccent > 0.08 { r.accentsShown += 1 }
             r.frames += 1
             if f.lumn { r.lumnFrames += 1 }
+            if f.constellation { r.constellationFrames += 1 }
             r.maxPulse = max(r.maxPulse, f.pulse)
             prevPulse = f.pulse; prevAccent = f.accent; prevPulseDelta = dPulse
             lums.append((t, FlashGovernor.luminance(f)))
@@ -159,7 +161,7 @@ func wakeRun(_ tr: Track, latency lat: Double, silence: Double = 12) -> (first: 
     for i in mono.indices { stereo[2 * i] = mono[i]; stereo[2 * i + 1] = mono[i] }
     var running = true, wall = T0 + 1 / fps, start = 0, frames = 0
     var flashes: [Double] = [], prevPulse: Float = 0, prevPulseDelta: Float = 0
-    let lumnRun = Settings.shared.mode == .lumn
+    let softRun = Settings.shared.mode == .lumn || Settings.shared.mode == .constellation
     while start < mono.count {
         let cnt = min(512, mono.count - start)
         let bufEnd = T0 + Double(start + cnt) / SR
@@ -174,7 +176,7 @@ func wakeRun(_ tr: Track, latency lat: Double, silence: Double = 12) -> (first: 
             let f = engine.frame(at: t)
             frames += 1
             let dPulse = f.pulse - prevPulse
-            let rising = lumnRun ? (dPulse > 0.02 && prevPulseDelta <= 0) : (dPulse > 0.12)
+            let rising = softRun ? (dPulse > 0.02 && prevPulseDelta <= 0) : (dPulse > 0.12)
             if rising { flashes.append(t - lat - T0 - silence) }
             prevPulse = f.pulse; prevPulseDelta = dPulse
             if engine.wantedFrameRate <= 0 { running = false } else { wall += 1 / fps }
@@ -334,7 +336,16 @@ MainActor.assumeIsolated {
                 let fm = match(rl.flashes, edmT.kicks, tol: 0.05, from: 3)
                 if fm.r < 0.9 { fails.append("2 s latency: flash recall \(f2(fm.r))") }
             }
-            if Settings.shared.mode == .lumn {
+            if Settings.shared.mode == .constellation {
+                let cr = run(edmT)
+                if cr.constellationFrames != cr.frames || cr.frames == 0 { fails.append("constellation: frame was not marked as the constellation look") }
+                if cr.maxPulse < 0.5 { fails.append("constellation: beat swell never fired (max pulse \(f2(Double(cr.maxPulse))))") }
+                if cr.maxFlashesPerSecond > 3 { fails.append("constellation: more than 3 flashes/s") }
+                let wk = wakeRun(edmT, latency: 0.2)
+                if (wk.first ?? 99) > 1.0 || wk.recall < 0.9 {
+                    fails.append("constellation wake from rest: first flash \(wk.first.map { f2($0) } ?? "never") s, recall \(f2(wk.recall))")
+                }
+            } else if Settings.shared.mode == .lumn {
                 let lr = run(edmT)
                 if lr.lumnFrames != lr.frames || lr.frames == 0 { fails.append("lumn: frame was not marked as the Lumn look") }
                 if lr.maxPulse < 0.5 { fails.append("lumn: beat swell never fired (max pulse \(f2(Double(lr.maxPulse))))") }

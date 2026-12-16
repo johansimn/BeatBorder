@@ -34,7 +34,7 @@ struct Uniforms {
     float  drop;        // burst after a breakdown, 0..1
     float  eqAmount;    // how strongly the spectrum shapes the rim, 0..1
     float  proportionalAlbumColor;
-    float  mode;         // 0 = neon rim, 1 = Lumn ambient wash
+    float  mode;         // 0 = neon rim, 1 = Lumn ambient wash, 2 = Constellation
 };
 
 struct VOut {
@@ -124,6 +124,24 @@ static float streak(float pos, float head, float len) {
     return tail * nose;
 }
 
+/// Distance from the lit boundary (positive inward), including the notch cut-out.
+static float edgeDistance(float2 px, float2 size, float corner, float4 notch) {
+    float2 c = size * 0.5;
+    float d = -sdRoundBox(px - c, c, corner);
+    if (notch.z > 0.0) {
+        float2 half_ = float2(notch.z * 0.5, notch.w);
+        float2 center = float2(notch.x + half_.x, notch.y);
+        d = min(d, max(sdRoundBox(px - center, half_, notch.w * 0.32), 0.0));
+    }
+    return d;
+}
+
+static float segmentDistance(float2 p, float2 a, float2 b) {
+    float2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
 fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffer(0)]],
                               texture2d<float> lut [[texture(0)]]) {
     float2 px = u.origin + in.uv * u.stripSize;
@@ -142,11 +160,14 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
 
     // Beats swell the border outward and trigger a travelling pulse wave along the rim.
     float th = max(u.thickness * (1.0 + 0.32 * u.pulse + 0.07 * u.level + 0.14 * u.drop), 1.0);
-    bool lumn = u.mode > 0.5;
+    bool lumn = abs(u.mode - 1.0) < 0.5;
+    bool constellation = u.mode > 1.5;
     // Lumn has its own softer swell. Use one reach (not the neon `th` multiplied by another swell),
     // and size the early exit to that reach so the strips never clip the wash.
     float thr = max(u.thickness * (1.0 + 0.26 * u.pulse + 0.05 * u.level + 0.12 * u.drop), 1.0);
-    if (lumn) {
+    if (constellation) {
+        if (d > th * 1.55) { return float4(0.0); }
+    } else if (lumn) {
         if (d > thr * 1.42) { return float4(0.0); }
     } else if (d > th * 1.35) {
         return float4(0.0);   // the strips are sized to this reach
@@ -158,6 +179,96 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
     float3 col = paletteAt(lut, pos + u.phase);
 
     int q = int(u.quality + 0.5);
+
+    // Constellation: a field of stars in the rim band, joined by fine links. Each screen cell
+    // holds one deterministic star; neighbouring cells connect when close enough. Stars twinkle
+    // with the music clock, the beat swells and brightens them, and a single shooting star runs
+    // around the perimeter. Colours come from the same OKLab album palette as the neon rim.
+    if (constellation) {
+        float reach = th * 1.22;
+        float cell = max(u.thickness * 0.50, 38.0);
+        float2 base = floor(px / cell);
+        float3 starRGB = float3(0.0);
+        float3 linkRGB = float3(0.0);
+        float starA = 0.0;
+        float linkA = 0.0;
+        int span = q >= 1 ? 1 : 0;
+        float beat = 1.0 + 0.55 * u.pulse + 0.16 * u.level + 0.20 * u.drop;
+        float lineW = max(1.0, u.thickness * 0.009);
+        for (int j = -span; j <= span; j++) {
+            for (int i = -span; i <= span; i++) {
+                float2 cid = base + float2(float(i), float(j));
+                float2 h = hash2(uint2(int2(cid) + 1024));
+                if (h.x < 0.30) { continue; }   // leave gaps so the links form figures, not a mesh
+                float2 drift = float2(sin(u.clock * 0.07 + h.y * 6.2831853),
+                                      cos(u.clock * 0.06 + h.x * 6.2831853)) * cell * 0.10;
+                float2 star = (cid + 0.16 + 0.68 * h) * cell + drift;
+                float ds = edgeDistance(star, u.size, u.corner, u.notch);
+                if (ds < 0.0 || ds > reach * 1.35) { continue; }
+                float fade = 1.0 - smoothstep(reach * 0.55, reach * 1.35, ds);
+                float tw = 0.58 + 0.42 * sin(u.clock * (0.7 + 1.4 * h.x) + h.y * 6.2831853 + u.phase * 6.2831853);
+                tw = 0.42 + 0.58 * max(tw, 0.0);
+                float wave = 0.72 + 0.28 * sin(pos * 14.0 - u.clock * 0.9 + h.y * 6.2831853);
+                float3 col = paletteAt(lut, fract((star.x + star.y * 0.63) / (u.size.x + u.size.y) + u.phase));
+                float anchor = smoothstep(0.82, 0.98, h.x);
+                float3 hot = mix(col, float3(1.0), 0.52 + 0.30 * anchor);
+                float dist = length(px - star);
+                float radius = (1.0 + 2.4 * h.y) * (0.82 + 0.34 * tw) * (1.0 + 0.38 * u.pulse) * (1.0 + 1.6 * anchor);
+                float core = exp(-(dist * dist) / max(radius * radius, 1e-3));
+                float halo = exp(-(dist * dist) / max(radius * radius * 4.0, 1e-3));
+                float sa = (core * 0.95 + halo * 0.32) * fade * tw * beat * wave;
+                if (anchor > 0.01) {
+                    float sx = exp(-abs(px.x - star.x) / max(radius * 0.7, 1.0)) * exp(-abs(px.y - star.y) / max(radius * 6.0, 1.0));
+                    float sy = exp(-abs(px.y - star.y) / max(radius * 0.7, 1.0)) * exp(-abs(px.x - star.x) / max(radius * 6.0, 1.0));
+                    sa += (sx + sy) * 0.18 * anchor * fade * tw * beat;
+                }
+                starRGB += hot * sa;
+                starA += sa;
+                for (int k = 0; k < 2; k++) {
+                    float2 nid = cid + (k == 0 ? float2(1.0, 0.0) : float2(0.0, 1.0));
+                    float2 nh = hash2(uint2(int2(nid) + 1024));
+                    if (nh.x < 0.25 || h.y > 0.80) { continue; }
+                    float2 ndrift = float2(sin(u.clock * 0.07 + nh.y * 6.2831853),
+                                           cos(u.clock * 0.06 + nh.x * 6.2831853)) * cell * 0.10;
+                    float2 nstar = (nid + 0.16 + 0.68 * nh) * cell + ndrift;
+                    float nds = edgeDistance(nstar, u.size, u.corner, u.notch);
+                    if (nds < 0.0 || nds > reach * 1.35) { continue; }
+                    float2 delta = nstar - star;
+                    float len = length(delta);
+                    if (len > cell * 1.50) { continue; }
+                    float ld = segmentDistance(px, star, nstar);
+                    float line = exp(-(ld * ld) / max(lineW * lineW, 1e-3));
+                    float la = line * (1.0 - len / (cell * 1.50)) * fade * (0.28 + 0.26 * u.pulse + 0.10 * u.level);
+                    linkRGB += mix(col, float3(1.0), 0.35) * la;
+                    linkA += la;
+                }
+            }
+        }
+        float rim = exp(-d / max(u.thickness * 0.075, 1.0));
+        float3 rimCol = paletteAt(lut, pos + u.phase);
+        float shoot = streak(pos, fract(u.travel), 0.052) * (0.30 + 0.70 * u.accent);
+        float3 shootCol = mix(paletteAt(lut, fract(u.travel + 0.12)), float3(1.0), 0.68);
+        float3 nebula = paletteAt(lut, pos + u.phase * 0.5) * (0.030 + 0.045 * u.pulse)
+            * exp(-d / max(u.thickness * 0.62, 1.0));
+        // A faint dark veil inside the band keeps the stars readable over bright wallpapers.
+        float3 dark = float3(0.010, 0.012, 0.030);
+        float veilA = 0.36 * smoothstep(reach * 1.55, 0.0, d) * min(1.0, u.intensity);
+        float drive = u.intensity * (0.86 + 0.20 * u.level);
+        float3 rgb = nebula + starRGB + linkRGB + rimCol * rim * (0.16 + 0.10 * u.pulse) + shootCol * shoot * 0.85 + dark * veilA;
+        float a = clamp((starA * 0.82 + linkA * 0.55 + rim * (0.10 + 0.08 * u.pulse) + shoot * 0.80 + 0.012) * drive + veilA, 0.0, 1.0);
+        rgb = clamp(rgb * drive, 0.0, a);
+        if (u.linearOut > 0.5) {
+            float linGain = toLinear(float3(a)).r;
+            float boost = 1.0 + (min(u.edr, 2.2) - 1.0) * clamp(starA + shoot, 0.0, 1.0);
+            rgb = toLinear(clamp(rgb / max(a, 1e-3), 0.0, 1.0)) * linGain * boost;
+        } else if (q < 2) {
+            float2 r = hash2(uint2(px) + uint2(uint(u.frameIndex) * 7919u, uint(u.frameIndex) * 104729u));
+            float n = (r.x + r.y - 1.0) / 255.0;
+            a = clamp(a + n, 0.0, 1.0);
+            rgb = clamp(rgb + n, 0.0, a);
+        }
+        return float4(rgb, a);
+    }
 
     // Lumn: a wide, soft ambient wash. The CPU builds a two-colour (60% / 40%) OKLab palette ring.
     // A thin coloured rim stays lit all the way round, while a brighter, thicker wash chases

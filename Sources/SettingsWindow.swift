@@ -113,6 +113,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
 private struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @AppStorage("hideStarPrompt") private var hideStarPrompt = false
 
     var body: some View {
         let s = Settings.shared
@@ -162,15 +163,26 @@ private struct SettingsView: View {
                 LabeledSlider(title: "Glow", value: model.binding(\.intensity), range: 0.2...1.5) { "\(Int(($0 / 1.5 * 100).rounded())) %" }
                 LabeledSlider(title: s.mode == .lumn ? "Thickness" : "Width", value: model.binding(\.thickness), range: 20...500) { "\(Int($0.rounded())) pt" }
                 Toggle("Moving lights", isOn: model.binding(\.movingLights))
-                    .disabled(s.mode == .lumn)
-                    .help(s.mode == .lumn ? "Used by the neon modes." : "Bright lights that travel around the rim.")
+                    .disabled(s.mode == .lumn || s.mode == .constellation)
+                    .help(s.mode == .lumn || s.mode == .constellation ? "Used by the neon modes." : "Bright lights that travel around the rim.")
                 Toggle("Equalizer edges", isOn: model.binding(\.equalizer))
-                    .disabled(s.mode == .lumn)
-                    .help(s.mode == .lumn ? "Used by the neon modes." : "Bass at the bottom of the screen, highs at the top.")
+                    .disabled(s.mode == .lumn || s.mode == .constellation)
+                    .help(s.mode == .lumn || s.mode == .constellation ? "Used by the neon modes." : "Bass at the bottom of the screen, highs at the top.")
                 Picker("Quality", selection: model.binding(\.quality)) {
                     ForEach(Quality.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 Text(qualityNote(s.quality)).font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section("Theme") {
+                Text("Save your look as a small JSON file, or import one someone shared. Themes carry colors, animation, width, glow, quality and beat feel; permissions and displays stay on this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Export Theme…") { ThemeIO.export(BeatBorderTheme(settings: s)) }
+                    Button("Import Theme…") {
+                        if let theme = ThemeIO.importTheme() { theme.apply(to: s) }
+                    }
+                }
             }
 
             Section("Beat") {
@@ -222,6 +234,20 @@ private struct SettingsView: View {
                 Text("The light never flashes more than three times a second. Reduce Flashing makes every change gentle; it's also on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+
+            if !hideStarPrompt {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "star")
+                            .foregroundStyle(.secondary)
+                        Link("Star BeatBorder on GitHub", destination: URL(string: "https://github.com/johansimn/BeatBorder")!)
+                        Spacer()
+                        Button("Dismiss") { hideStarPrompt = true }
+                            .buttonStyle(.link)
+                    }
+                    .font(.caption)
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 480)
@@ -260,7 +286,7 @@ private struct SettingsView: View {
         case .waiting: return "Waiting for music"
         case .silent: return "Ready"
         case .denied: return "Needs audio access"
-        case .off: return Settings.shared.mode.needsBeat ? "Off" : "Off (choose Music Sync or Lumn)"
+        case .off: return Settings.shared.mode.needsBeat ? "Off" : "Off (choose Music Sync, Constellation or Lumn)"
         case .failed(let message): return message
         }
     }

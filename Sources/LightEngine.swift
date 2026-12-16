@@ -20,6 +20,7 @@ struct LightFrame {
     var eqAmount: Float = 0   // how strongly the spectrum shapes the rim, 0..1
     var eq = [Float](repeating: 0, count: 24)   // smoothed spectrum bands, 0..1
     var lumn = false           // render the wide, soft two-color ambient wash
+    var constellation = false  // render the linked star field in the rim band
 }
 
 /// Owns the animation state (gradient rotation, palette crossfades, beat envelope) so that every
@@ -229,6 +230,7 @@ final class LightEngine {
         let s = Settings.shared.render
         let mode = s.mode
         let lumn = mode == .lumn
+        let constellation = mode == .constellation
         // Switching between the neon and Lumn looks builds the matching staircase-free palette ring
         // (the crossfade above blends it in OKLab like a song change).
         if mode != ringMode {
@@ -359,9 +361,9 @@ final class LightEngine {
             }
             targetLevel = 0.5 * beat.breath + 0.5 * beat.level * beat.level
 
-            // Equalizer: fast rise, quick fall, so the rim dances with the spectrum. Lumn's wash does
-            // not use per-band EQ, so skip 24 smoothed followers and their FFT reads there.
-            if !lumn {
+            // Equalizer: fast rise, quick fall, so the rim dances with the spectrum. Lumn's wash and
+            // the Constellation star field do not use per-band EQ, so skip 24 smoothed followers.
+            if !lumn && !constellation {
                 let up = Float(1 - exp(-dt / (extreme ? 0.008 : 0.02)))
                 let down = Float(1 - exp(-dt / (extreme ? 0.09 : 0.14)))
                 let slow = Float(1 - exp(-dt / 0.25))
@@ -402,17 +404,17 @@ final class LightEngine {
         targetLevel += (0.22 - targetLevel) * rest
         let motion = Double(1 - rest)
 
-        if !hearingMusic || lumn {
+        if !hearingMusic || lumn || constellation {
             let fall = Float(1 - exp(-dt / 0.3))
             for i in 0..<24 { eq[i] -= eq[i] * fall; eqSlow[i] -= eqSlow[i] * fall }
-            if lumn { eqAmount = 0 }
+            if lumn || constellation { eqAmount = 0 }
             if !hearingMusic { musicSince = -1 }
         }
         drop *= Float(exp(-dt / 1.2))
         // Follow sound actually being there right now, so a pause doesn't leave the rim dimmed by an
         // empty spectrum for a second.
         let sounding = hearingMusic && now - beat.lastSoundTime < 0.15
-        if !lumn {
+        if !lumn && !constellation {
             eqAmount += ((s.equalizer && sounding ? 1 : 0) - eqAmount) * Float(1 - exp(-dt / (sounding ? 0.5 : 0.12)))
         }
         if eqAmount < 0.001 { eqAmount = 0 }
@@ -424,13 +426,19 @@ final class LightEngine {
         kick *= Float(exp(-dt / 0.35))
         if kick < 0.001 { kick = 0 }
 
-        let speed = reduceMotion ? 0 : (mode.flowSpeed + Double(kick) * (lumn ? 0.08 : 0.15)) * motion
+        let speed = reduceMotion ? 0 : (mode.flowSpeed + Double(kick) * ((lumn || constellation) ? 0.08 : 0.15)) * motion
         phase = (phase + dt * speed).truncatingRemainder(dividingBy: 1)
         // The travelling lights get a burst of speed on every kick. Lumn has no comets, but its
-        // travelling glow lobes use `travel`; skip the neon flow clock there.
-        if lumn {
+        // travelling glow lobes use `travel`; skip the neon flow clock there. Constellation uses
+        // the same travel clock for its shooting star and star-field drift.
+        if lumn || constellation {
             let travelSpeed = reduceMotion ? 0 : (mode.travelSpeed + Double(kick) * 0.20 + Double(drop) * 0.15) * motion
             travel = (travel + dt * travelSpeed).truncatingRemainder(dividingBy: 1)
+            if constellation {
+                // Twinkle and star drift run on the music clock; beats speed them up.
+                let starRate = reduceMotion ? 0 : (0.9 + Double(kick) * 1.4 + Double(drop) * 0.5) * motion
+                clock += dt * starRate
+            }
         } else {
             let baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.travelSpeed
             let travelSpeed = reduceMotion ? 0 : (baseTravel + Double(kick) * 0.5 + Double(drop) * 0.5) * motion
@@ -439,7 +447,7 @@ final class LightEngine {
             let flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : Double(1 + 1.8 * highs * eqAmount)
             if mode != .still && !reduceMotion { clock += dt * flowRate * motion }
         }
-        streaks += (((s.movingLights && !lumn) ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
+        streaks += (((s.movingLights && !lumn && !constellation) ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
 
         // Reduce Flashing: beats swell in over ~70 ms instead of striking. Lumn always uses a
         // softer ~45 ms swell so its wide ambient wash breathes with the beat instead of flashing.
@@ -447,7 +455,7 @@ final class LightEngine {
             let a = Float(1 - exp(-dt / 0.07))
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1)
             pulse = smoothedPulse
-        } else if lumn {
+        } else if lumn || constellation {
             let a = Float(1 - exp(-dt / 0.045))
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1)
             pulse = smoothedPulse
@@ -468,9 +476,10 @@ final class LightEngine {
             accent: accent,
             streaks: streaks,
             drop: drop,
-            eqAmount: lumn ? 0 : eqAmount * (extreme ? 1 : 0.5 + 0.5 * punch),
+            eqAmount: (lumn || constellation) ? 0 : eqAmount * (extreme ? 1 : 0.5 + 0.5 * punch),
             eq: eq,
-            lumn: lumn
+            lumn: lumn,
+            constellation: constellation
         )
         // Photosensitivity: never more than three flashes a second (WCAG 2.3.1), and much gentler
         // changes when asked for.
@@ -485,7 +494,7 @@ final class LightEngine {
         let breathing = !hearingMusic && mode != .still && !reduceMotion && rest < 1
         let settling = eqAmount > 0.003 || kick > 0.003 || drop > 0.01 || pulse > 0.003 || accent > 0.003
             || (!breathing && abs(level - targetLevel) > 0.003)
-            || abs(streaks - ((s.movingLights && !lumn) ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
+            || abs(streaks - ((s.movingLights && !lumn && !constellation) ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1)
         if hearingMusic || fading || colorsMoving || settling || now < awakeUntil {
             wantedFrameRate = maxRate
@@ -523,6 +532,12 @@ struct FlashGovernor {
 
     /// Estimated relative luminance of the rim for `f` with the dynamic parts scaled by `k`.
     static func luminance(_ f: LightFrame, k: Float = 1, paletteLuminance: Float = 1) -> Float {
+        if f.constellation {
+            // Sparse stars and thin links: estimate the brightest local star cluster.
+            let star = 0.18 + 0.34 * f.pulse * k + 0.10 * f.level * k + 0.12 * f.drop * k
+            let v = min(max(star, 0), 1) * 0.62
+            return OKLab.linear(v) * paletteLuminance
+        }
         if f.lumn {
             // Worst-case bright Lumn lobe, sampled in the wash shoulder (1.8% of the width in,
             // against a typical 7.5% thickness) where the travelling lobes and beat swell act.

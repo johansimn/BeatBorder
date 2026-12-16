@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Constellation Ice",
+  "mode": "constellation",
+  "colorSource": "custom",
+  "colorStyle": "vibrant",
+  "intensity": 1.0,
+  "thickness": 120,
+  "sensitivity": 0.7,
+  "quality": "extreme",
+  "equalizer": false,
+  "movingLights": false,
+  "reduceFlashing": false,
+  "whiteCoverAccents": false,
+  "syncOffset": 0,
+  "customA": "#7C5CFF",
+  "customB": "#22D3EE",
+  "hdr": false
+}
