@@ -12,23 +12,23 @@ Every clip below plays right here on the page. They are silent. Each clip is 384
 
 **Constellation — 4K 120 fps (8 s).** Linked stars twinkle, flare and pulse around the rim while one shooting star circles the screen. ([Download the 4K 120 fps MP4](../../releases/download/v1.2/BeatBorder-Constellation-4K120.mp4))
 
-https://github.com/user-attachments/assets/95835694-1af7-4c95-9b42-46f970efe536
+https://github.com/user-attachments/assets/d66f7924-61ce-4aec-944b-5f302b319e35
 
 ![BeatBorder Constellation mode in 4K](docs/media/4k/beatborder-constellation-4k.png)
 
 **Hero Walkthrough — 4K 60 fps (10 s).** Music Sync, OKLab album-color crossfades and beat-synced comets. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Hero-4K60.mp4))
 
-https://github.com/user-attachments/assets/97853bb7-d8e4-4304-a184-2ee156fc7371
+https://github.com/user-attachments/assets/978fb170-63c9-4a47-84a7-cbfcf010ac95
 
 **Animation Modes & 24-Band Rim Equalizer — 4K 60 fps (13 s).** Music Sync, Flow, Calm and Equalizer Edges one after another. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Modes-4K60.mp4))
 
-https://github.com/user-attachments/assets/52ba4e78-550f-45f6-90ec-c94cae1c656f
+https://github.com/user-attachments/assets/4f0a838f-18b2-485c-8772-f5d45212bb10
 
 ![BeatBorder animation modes and 24-band rim equalizer in 4K](docs/media/4k/beatborder-modes-4k.jpg)
 
 **Lumn — 4K 60 fps (8 s).** The wide 60/40 ambient wash swelling with each beat. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Lumn-4K60.mp4))
 
-https://github.com/user-attachments/assets/b11bdfa6-11c2-4df1-bb93-d9926f89c371
+https://github.com/user-attachments/assets/ab82f481-47ba-48f4-87fa-5ae8d9bcc84b
 
 ![BeatBorder Lumn ambient wash in 4K](docs/media/4k/beatborder-lumn-4k.jpg)
 
