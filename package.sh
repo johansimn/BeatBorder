@@ -31,9 +31,12 @@ Needs: macOS 26 (Tahoe) or newer, and the Spotify desktop app or Apple Music.
    down, and click "Open Anyway" next to BeatBorder. Confirm once more. You only do this once.
 3. The welcome window asks for two permissions: reading your music app (for the song and album
    colors) and System Audio Recording (BeatBorder listens to Spotify and Apple Music only, to find the
-   beat; nothing is saved).
+   beat; no microphone, no screen recording, nothing saved).
 4. Click the screen icon in the menu bar to turn the light on or off. Right-click it for settings.
    You can keep it in the Dock too and click it there to toggle.
+5. Try Animation > Constellation for twinkling stars and linked figures around the rim, and use
+   Settings > Theme to export or import a .beatborder.json look.
 NOTE
 ditto -c -k --norsrc --noextattr --keepParent dist/BeatBorder dist/BeatBorder.zip
-echo "Created dist/BeatBorder.zip"
+shasum -a 256 dist/BeatBorder.zip > dist/BeatBorder.zip.sha256
+echo "Created dist/BeatBorder.zip and dist/BeatBorder.zip.sha256"

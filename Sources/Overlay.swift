@@ -100,7 +100,7 @@ struct GlowUniforms {
     var drop: Float = 0
     var eqAmount: Float = 0
     var proportionalAlbumColor: Float = 0
-    var mode: Float = 0          // 0 = neon rim, 1 = Lumn ambient wash
+    var mode: Float = 0          // 0 = neon rim, 1 = Lumn ambient wash, 2 = Constellation
 }
 
 /// How long after the display link's target time a frame actually reaches the screen, measured
@@ -268,7 +268,8 @@ final class GlowView: NSView {
         // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
         // (pulse + level + drop) and fades out by 1.42× its swelled reach. Give the strip the
         // full worst-case depth so the wash never hits a hard clipped edge.
-        let depthFactor: CGFloat = laidOutMode == .lumn ? 1.5 * 1.42 * 1.43 : 1.55 * 1.35
+        let depthFactor: CGFloat = laidOutMode == .lumn ? 1.5 * 1.42 * 1.43
+            : laidOutMode == .constellation ? 1.55 * 1.55 : 1.55 * 1.35
         let depth = min(ceil(CGFloat(laidOutThickness) * depthFactor) + 2, min(W, H) / 2)
         let sideHeight = max(H - 2 * depth, 0)
         let notch = notchRect(scale: 1)
@@ -363,9 +364,9 @@ final class GlowView: NSView {
         var u = GlowUniforms()
         u.proportionalAlbumColor = LightEngine.shared.balancesAlbumColors ? 1 : 0
         u.size = SIMD2(Float(bounds.width * scale), Float(bounds.height * scale))
-        u.thickness = f.thickness * (f.lumn ? 1.5 : 1.0) * Float(scale)
+        u.thickness = f.thickness * (f.lumn ? 1.5 : (f.constellation ? 1.25 : 1.0)) * Float(scale)
         u.corner = Float((screenIsBuiltIn ? 11 : 0) * scale)
-        u.mode = f.lumn ? 1 : 0
+        u.mode = f.lumn ? 1 : (f.constellation ? 2 : 0)
         u.intensity = f.intensity
         u.phase = f.phase
         u.clock = f.clock

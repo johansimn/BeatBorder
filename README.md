@@ -1,45 +1,62 @@
 # BeatBorder
 
-A glow around the edges of your Mac's (or PC's) screen. It takes its colors from the album art of whatever
-you're playing in Spotify or Apple Music. In the neon modes, kicks flash it, the bass swells it, the
-highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around
-the notch). **Lumn** mode is the wide, soft two-color ambient wash: album colors at 60% / 40%, fading
-smoothly inward from the bezel and swelling gently with each beat.
+![BeatBorder Music Sync neon rim light wrapping the notch in 4K](docs/media/4k/beatborder-hero-4k.jpg)
 
-![BeatBorder neon rim light wrapping the MacBook notch with the Liquid Glass Mini Player](docs/media/beatborder-hero.png)
+A glow around the edges of your Mac's (or PC's) screen. It reads the sound your computer already plays — no microphone, no screen recording, nothing saved — and takes its colors from the album art of whatever you're playing in Spotify or Apple Music. In the neon modes, kicks flash it, the bass swells it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around the notch). **Lumn** mode is the wide, soft two-color ambient wash: album colors at 60% / 40%, fading smoothly inward from the bezel and swelling gently with each beat. **Constellation** draws a field of twinkling stars and fine links in the rim, colored by the album and pulsing with the beat, with a shooting star running around the edge.
 
-## Video Demo (turn sound on)
+> Every clip and still below is rendered from BeatBorder's real Metal shader over a mock desktop, so they need no screen-recording permission and contain no personal screen content. The app runs the same shader live over your own desktop.
 
-**Hero Walkthrough — Music Sync, OKLab Album Crossfades, Equalizer Edges & Windows 11 Preview** ([full 1080p MP4](../../releases/download/v1.2/BeatBorder-Hero-Demo.mp4))
+## 4K Video Demos
 
-https://github.com/user-attachments/assets/e1a56e1e-6b4a-41f3-a1b2-a08933c0189b
+Every clip below plays right here on the page. They are silent. Each clip is 3840 × 2160 and rendered from the real Metal shader.
 
-![BeatBorder live animated preview showing Music Sync and OKLab color crossfade](docs/media/beatborder-hero-demo.gif)
+**Constellation — 4K 120 fps (8 s).** Linked stars twinkle, flare and pulse around the rim while one shooting star circles the screen. ([Download the 4K 120 fps MP4](../../releases/download/v1.2/BeatBorder-Constellation-4K120.mp4))
 
-**Animation Modes & 24-Band Rim Equalizer (Music Sync vs Flow vs Calm vs Equalizer Edges)** ([full 1080p MP4](../../releases/download/v1.2/BeatBorder-Modes-and-Equalizer.mp4))
+https://github.com/user-attachments/assets/95835694-1af7-4c95-9b42-46f970efe536
 
-https://github.com/user-attachments/assets/a71c0899-31fb-4766-8170-52da805d9621
+![BeatBorder Constellation mode in 4K](docs/media/4k/beatborder-constellation-4k.png)
 
-![BeatBorder animation modes and 24-band equalizer comparison](docs/media/beatborder-modes.gif)
+**Hero Walkthrough — 4K 60 fps (10 s).** Music Sync, OKLab album-color crossfades and beat-synced comets. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Hero-4K60.mp4))
+
+https://github.com/user-attachments/assets/97853bb7-d8e4-4304-a184-2ee156fc7371
+
+**Animation Modes & 24-Band Rim Equalizer — 4K 60 fps (13 s).** Music Sync, Flow, Calm and Equalizer Edges one after another. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Modes-4K60.mp4))
+
+https://github.com/user-attachments/assets/52ba4e78-550f-45f6-90ec-c94cae1c656f
+
+![BeatBorder animation modes and 24-band rim equalizer in 4K](docs/media/4k/beatborder-modes-4k.jpg)
+
+**Lumn — 4K 60 fps (8 s).** The wide 60/40 ambient wash swelling with each beat. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Lumn-4K60.mp4))
+
+https://github.com/user-attachments/assets/b11bdfa6-11c2-4df1-bb93-d9926f89c371
+
+![BeatBorder Lumn ambient wash in 4K](docs/media/4k/beatborder-lumn-4k.jpg)
 
 ## Download
 
-Grab **BeatBorder.zip** from the [latest release](../../releases/latest).
+**Homebrew (macOS):**
 
-You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Apple Music**.
+```sh
+brew tap johansimn/beatborder https://github.com/johansimn/BeatBorder
+brew install --cask johansimn/beatborder/beatborder
+```
+
+From a clone, `brew install --cask ./Casks/beatborder.rb` works too. The cask installs the ad-hoc signed zip from the matching GitHub release; verify it with [`docs/SIGNING.md`](docs/SIGNING.md).
+
+**Direct:** grab **BeatBorder.zip** (and its `.sha256`) from the [latest release](../../releases/latest).
+
+You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Apple Music**. See [`docs/INSTALL.md`](docs/INSTALL.md) for every install path and [`docs/SIGNING.md`](docs/SIGNING.md) for the exact code-signing and verification details.
 
 1. Unzip it and drag **BeatBorder.app** into Applications.
-2. Open it. macOS will say it can't check it for malware, because it isn't from the App Store or a
-   paid Apple developer account. Click Done, open **System Settings → Privacy & Security**, scroll
-   down and click **Open Anyway** next to BeatBorder. You only do this once.
+2. Open it. macOS will say it can't check it for malware, because the build is ad-hoc signed and not notarized: it isn't from the App Store or a paid Apple developer account. Click Done, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to BeatBorder. You only do this once. The exact verification commands are in [`docs/SIGNING.md`](docs/SIGNING.md).
 3. The welcome window explains the two permissions and asks for each one when you press its
    button: reading your music app (for the song and its album colors) and System Audio Recording
-   (BeatBorder listens to Spotify and Apple Music only, to find the beat; nothing is recorded or saved).
+   (BeatBorder listens to Spotify and Apple Music only, to find the beat; no microphone, no screen recording, nothing saved).
 
 ## Windows (preview)
 
 BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**, with the same
-Lumn mode and beat-synced neon modes. Grab
+Lumn mode and beat-synced neon modes. The Windows preview keeps the earlier modes for now; Constellation, theme import/export and the new Settings prompt are in the macOS build first. Grab
 **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
 [Windows release](../../releases/tag/v1.2-windows), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
@@ -57,8 +74,6 @@ The Windows version is new and hasn't been tested on many PCs yet. The tray menu
 the separate Settings and Mini Player windows and HDR glow are macOS-only. If something's off, the
 log is under right-click → More → Open Log Folder.
 
-![BeatBorder Windows 10 and 11 preview showing layered rim glow and system tray menu](docs/media/beatborder-windows-preview.png)
-
 ## Linux (preview)
 
 BeatBorder for Linux lives in [`linux/`](linux/README.md). It reads the song and cover through MPRIS,
@@ -68,7 +83,7 @@ Player windows, True Match / Vibrant / True Whites & Blacks palettes, True White
 presets, the 24-band equalizer and 63 automated tests.
 
 Native Wayland layer-shell, HDR glow, and live Linux audio/MPRIS/tray paths are not verified in this
-workspace. See the Linux README for requirements, limitations and test commands.
+workspace. The Linux preview keeps the earlier modes; Constellation and theme import/export are macOS-first. See the Linux README for requirements, limitations and test commands.
 
 ## Using it
 
@@ -80,14 +95,12 @@ workspace. See the Linux README for requirements, limitations and test commands.
   and Reduce Flashing. It works with the keyboard and VoiceOver.
 - Keep it in the Dock (right-click → Options → Keep in Dock) and click the Dock icon to toggle too.
 
-![BeatBorder macOS UI: Welcome window, Settings window, Menu bar, and Liquid Glass Mini Player](docs/media/beatborder-mac-ui.png)
-
 **Music source.** Automatic follows whichever app is playing (the one that started last if both
 are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, BeatBorder asks to read
 Apple Music only once you actually play something in it.
 
 **Animation.** Music Sync pulses with the beat. With nothing playing for a few seconds it settles
-into a still glow and stops drawing until the music comes back. **Lumn** draws the soft ambient wash
+into a still glow and stops drawing until the music comes back. **Constellation** fills the rim with twinkling album-colored stars joined by fine constellation lines; the stars drift slowly, brighten in a wave around the edge, flare and multiply their links with each beat, and one shooting star circles the screen. It uses the same system-audio beat detection, skips the equalizer and moving lights, and leaves the middle of the screen clear. **Lumn** draws the soft ambient wash
 described above: two album colors split 60/40 around the rim, a thin always-lit rim and a wide soft
 wash whose three broad lobes (plus a fine six-lobe ripple) travel around the screen, swelling wider
 and brighter with each beat. It skips the equalizer, comets and accents. Flow drifts the colors
@@ -114,9 +127,17 @@ of a little after it. Beat Delay is only for fine-tuning.
 Beat Punch at 0 means no beat flashes at all. Reduce Flashing makes every change gentle; it is also
 on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
 
+![BeatBorder Equalizer Edges with the 24-band rim in 4K](docs/media/4k/beatborder-equalizer-4k.jpg)
+
+## Themes and community looks
+
+Settings → **Theme** can export your current look as a `.beatborder.json` file and import one someone shared. Themes carry colors, animation mode, width, glow, quality and beat feel; permissions and display settings stay on each Mac. The schema and a ready-to-edit example are in [`docs/THEMES.md`](docs/THEMES.md) and [`docs/themes/constellation-ice.beatborder.json`](docs/themes/constellation-ice.beatborder.json). To share a look, add your JSON file under `docs/themes/` and open a pull request.
+
+A small, dismissible **Star BeatBorder on GitHub** link sits at the bottom of Settings. Click **Dismiss** and it stays hidden.
+
 ## How it works
 
-![BeatBorder audio-to-photons pipeline diagram](docs/media/beatborder-how-it-works.png)
+![BeatBorder audio-to-photons pipeline diagram in 4K](docs/media/4k/beatborder-how-it-works-4k.png)
 
 - **Audio**: a private Core Audio process tap on Spotify and Apple Music only (macOS 26), analysed in
   memory with an FFT. Capture runs only while one of them is actually playing. Kicks come from
@@ -147,13 +168,14 @@ on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
   cut off at 1.42× reach. It is 1.5× the neon thickness, lights the full worst-case depth during beat
   swells, and uses a soft ~45 ms beat attack with beat-driven reach/brightness swell. It skips the
   equalizer, travelling lights and accents, so its CPU cost is lower than a full neon frame.
+- **Constellation drawing**: the same Metal shader uses mode 2. Each screen cell holds one deterministic star; stars drift on the music clock, twinkle, cross-flare when they are anchors, and link to close right/down neighbours when their hashes agree. A faint dark veil inside the rim keeps the stars readable on bright wallpapers. The beat adds a soft ~45 ms pulse to star size, brightness and link strength; a single shooting star travels around the perimeter on the same clock. It skips the equalizer and moving-light comets, and uses about the same strip layout as the neon modes.
 
 ### Perceptual OKLab Album Color Matching
 
 BeatBorder extracts wide-gamut Display P3 clusters in OKLab rather than forcing raw hue histograms into
 blown-out neons — keeping deep blues deep, golds warm, and multi-color covers cleanly balanced:
 
-![Comparison of old hue histogram extraction versus new perceptual OKLab album color clustering across 14 album covers](docs/media/beatborder-palette-comparison.png)
+![BeatBorder perceptual OKLab album color matching in 4K](docs/media/4k/beatborder-oklab-4k.png)
 
 ## Build from source
 
@@ -169,11 +191,14 @@ Needs the Xcode Command Line Tools only.
 
 ```sh
 ./build.sh       # builds build/BeatBorder.app
-./package.sh     # builds a universal (Apple silicon + Intel) dist/BeatBorder.zip
+./package.sh     # builds a universal (Apple silicon + Intel) dist/BeatBorder.zip and .sha256
 ./beatbench.sh   # offline beat-sync bench (no audio permission needed); `./beatbench.sh check` fails on regressions
 ./beatbench.sh check -mode lumn   # Lumn mode: 60/40 ring, beat swell, flash limit
+./beatbench.sh check -mode constellation   # Constellation: look flag, beat swell, wake, flash limit
 ./tools/palettetest.sh              # True Match / Vibrant / True Whites & Blacks palette checks
 ./tools/shadercheck.sh             # compiles the Metal shader offline
+./tools/render4k.sh images /tmp/beat-4k   # 4K stills and diagrams
+./tools/render4k.sh video hero /tmp/BeatBorder-Hero-4K60.mp4 28 60   # 4K 60 fps clip
 ```
 
 `beatbench.sh` runs the app's real beat detector and light engine on synthetic songs and on the Apple
