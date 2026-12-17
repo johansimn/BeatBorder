@@ -18,7 +18,7 @@ struct LightFrame {
     var streaks: Float = 1    // strength of the travelling lights
     var drop: Float = 0       // burst after a breakdown, 0..1
     var eqAmount: Float = 0   // how strongly the spectrum shapes the rim, 0..1
-    var eq = [Float](repeating: 0, count: 24)   // smoothed spectrum bands, 0..1
+    var eq = InlineArray<24, Float>(repeating: 0)   // smoothed spectrum bands, 0..1
     var lumn = false           // render the wide, soft two-color ambient wash
     var constellation = false  // render the linked star field in the rim band
 }
@@ -43,6 +43,7 @@ final class LightEngine {
     private var lutNow: [OKLab] = []
     private var lutRGB: [SIMD4<Float>] = []
     private var lutVersion = 0
+    private var paletteMoving = false
     private var paletteLuminance: Float = 0.6   // mean relative luminance of the palette
     private var paletteIsRed = false            // saturated red dominates (stricter flash rule)
 
@@ -55,8 +56,8 @@ final class LightEngine {
     private var master: Float = 0          // fades the whole light in and out
     private var kick: Float = 0            // extra gradient speed after a beat
     private var tempo: Double = 0          // seconds per beat while the tempo is confident
-    private var eq = [Float](repeating: 0, count: 24)
-    private var eqSlow = [Float](repeating: 0, count: 24)   // slower follower, for per-band transients
+    private var eq = InlineArray<24, Float>(repeating: 0)
+    private var eqSlow = InlineArray<24, Float>(repeating: 0)   // slower follower, for per-band transients
     private var eqAmount: Float = 0
     private var colorStep: Double = 0          // palette rotation added by beats, eased in
     private var colorStepTarget: Double = 0
@@ -147,6 +148,7 @@ final class LightEngine {
     init() {
         setPalette(LightEngine.fallbackPalette)
         lutNow = lutTarget
+        paletteMoving = false
         lutRGB = lutNow.map { let c = $0.displayP3; return SIMD4(c.x, c.y, c.z, 1) }
         lutVersion = 1
     }
@@ -199,6 +201,7 @@ final class LightEngine {
 
     private func setRing(_ ring: [OKLab]) {
         lutTarget = ring
+        paletteMoving = true
         let lin = ring.map(\.linearP3)
         paletteLuminance = lin.map { 0.2126 * $0.x + 0.7152 * $0.y + 0.0722 * $0.z }.reduce(0, +) / Float(lin.count)
         // Saturated red: red carries 80% or more of the linear light of at least one main colour.
@@ -246,20 +249,26 @@ final class LightEngine {
 
         // Song-to-song crossfade of the whole rim, stop by stop in OKLab: palettes of different
         // lengths blend without a jump, and a red fading to a blue passes through violet, not grey.
-        let colorRate = Float(1 - exp(-dt / 0.3))
-        var colorsMoving = false
-        for i in 0..<Self.lutSize {
-            let a = lutNow[i], b = lutTarget[i]
-            if abs(a.L - b.L) + abs(a.a - b.a) + abs(a.b - b.b) < 0.002 {
-                if a != b { lutNow[i] = b; colorsMoving = true }
-                continue
+        // A settled ring can be reused for the rest of a track. During a fade, only
+        // re-map the stops that changed, including the last step to the exact target.
+        if paletteMoving {
+            let colorRate = Float(1 - exp(-dt / 0.3))
+            paletteMoving = false
+            var changed = false
+            for i in 0..<Self.lutSize {
+                let a = lutNow[i], b = lutTarget[i]
+                if a == b { continue }
+                if abs(a.L - b.L) + abs(a.a - b.a) + abs(a.b - b.b) < 0.002 {
+                    lutNow[i] = b
+                } else {
+                    lutNow[i] = a.mix(b, colorRate)
+                    paletteMoving = true
+                }
+                let c = lutNow[i].displayP3
+                lutRGB[i] = SIMD4(c.x, c.y, c.z, 1)
+                changed = true
             }
-            colorsMoving = true
-            lutNow[i] = a.mix(b, colorRate)
-        }
-        if colorsMoving {
-            for i in 0..<Self.lutSize { let c = lutNow[i].displayP3; lutRGB[i] = SIMD4(c.x, c.y, c.z, 1) }
-            lutVersion &+= 1
+            if changed { lutVersion &+= 1 }
         }
 
         let fadeTarget: Float = s.enabled ? 1 : 0
@@ -443,11 +452,13 @@ final class LightEngine {
             let baseTravel = tempo > 0 ? (1 / tempo) / 48 : mode.travelSpeed
             let travelSpeed = reduceMotion ? 0 : (baseTravel + Double(kick) * 0.5 + Double(drop) * 0.5) * motion
             travel = (travel + dt * travelSpeed).truncatingRemainder(dividingBy: 1)
-            let highs = (eq[16..<24].reduce(0, +)) / 8
+            var highs: Float = 0
+            for i in 16..<24 { highs += eq[i] }
+            highs /= 8
             let flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : Double(1 + 1.8 * highs * eqAmount)
             if mode != .still && !reduceMotion { clock += dt * flowRate * motion }
         }
-        streaks += (((s.movingLights && !lumn && !constellation) ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
+        streaks += (((s.movingLights && !lumn) ? 1 : 0) - streaks) * Float(1 - exp(-dt / 0.4))
 
         // Reduce Flashing: beats swell in over ~70 ms instead of striking. Lumn always uses a
         // softer ~45 ms swell so its wide ambient wash breathes with the beat instead of flashing.
@@ -495,9 +506,9 @@ final class LightEngine {
         let breathing = !hearingMusic && mode != .still && !reduceMotion && rest < 1
         let settling = eqAmount > 0.003 || kick > 0.003 || drop > 0.01 || pulse > 0.003 || accent > 0.003
             || (!breathing && abs(level - targetLevel) > 0.003)
-            || abs(streaks - ((s.movingLights && !lumn && !constellation) ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
+            || abs(streaks - ((s.movingLights && !lumn) ? 1 : 0)) > 0.003 || abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1)
-        if hearingMusic || fading || colorsMoving || settling || now < awakeUntil {
+        if hearingMusic || fading || paletteMoving || settling || now < awakeUntil {
             wantedFrameRate = maxRate
         } else if master == 0 || mode == .still || reduceMotion || rest == 1 {
             wantedFrameRate = 0
@@ -560,7 +571,8 @@ struct FlashGovernor {
         let near = exp(-d / (0.16 * beatSwell))
         let haze = exp(-d / (0.42 * beatSwell))
         let bloom = exp(-d / (0.7 * beatSwell)) * 0.14
-        let eqMax = f.eq.max() ?? 0
+        var eqMax: Float = 0
+        if f.eqAmount > 0 { for i in 0..<24 { eqMax = max(eqMax, f.eq[i]) } }
         let eqGain = 1 + (0.3 + 1.4 * eqMax - 1) * f.eqAmount * k
         let lw = f.streaks                      // worst case: a travelling light passes here
         let beatWave = 1 + 0.28 * f.pulse * k
@@ -593,7 +605,7 @@ struct FlashGovernor {
 
         if gentle {
             recent.removeAll { now - $0.time >= 1.0 }
-            if let floor = recent.map(\.value).min() { Self.scale(&f, under: floor + 0.07, weight: weight) }
+            if let floor = recent.lazy.map(\.value).min() { Self.scale(&f, under: floor + 0.07, weight: weight) }
         }
         var b = Self.luminance(f, paletteLuminance: weight)
         if gentle { recent.append((now, b)) }

@@ -14,13 +14,6 @@ final class GlowRenderer {
     private var pipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
     private let library: MTLLibrary
 
-    // The palette ring as a 256×1 texture. Three of them, written in turn, so a frame the GPU is
-    // still drawing never sees its colours change underneath it.
-    private var luts: [MTLTexture] = []
-    private var lutSlot = 0
-    private var lutVersion = -1
-    private var lutHalf = [UInt16](repeating: 0, count: LightEngine.lutSize * 4)
-
     private init() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             fatalError("Metal is not available on this Mac")
@@ -32,11 +25,6 @@ final class GlowRenderer {
         } catch {
             fatalError("Glow shader failed to compile: \(error)")
         }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: LightEngine.lutSize,
-                                                            height: 1, mipmapped: false)
-        desc.usage = .shaderRead
-        desc.storageMode = .shared
-        luts = (0..<3).compactMap { _ in device.makeTexture(descriptor: desc) }
         precondition(MemoryLayout<GlowUniforms>.size == 208 && MemoryLayout<GlowUniforms>.offset(of: \.bands) == 96,
                      "GlowUniforms no longer matches the shader's Uniforms")
     }
@@ -50,6 +38,27 @@ final class GlowRenderer {
         guard let p = try? device.makeRenderPipelineState(descriptor: desc) else { return nil }
         pipelines[format] = p
         return p
+    }
+
+}
+
+/// Each display can have two GPU frames pending. Keep a separate three-slot ring per
+/// display so a faster monitor never overwrites a slower monitor's in-flight palette.
+@MainActor
+private final class GlowPalette {
+    // The palette ring as a 256×1 texture. Three of them, written in turn, so a frame the GPU is
+    // still drawing never sees its colours change underneath it.
+    private var luts: [MTLTexture] = []
+    private var lutSlot = 0
+    private var lutVersion = -1
+    private var lutHalf = [UInt16](repeating: 0, count: LightEngine.lutSize * 4)
+
+    init(device: MTLDevice) {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: LightEngine.lutSize,
+                                                            height: 1, mipmapped: false)
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        luts = (0..<3).compactMap { _ in device.makeTexture(descriptor: desc) }
     }
 
     /// The palette texture for this frame, uploaded only when the colours changed.
@@ -141,9 +150,11 @@ final class GlowView: NSView {
         var rect: CGRect = .zero   // points, top-left origin
     }
 
+    private let palette = GlowPalette(device: GlowRenderer.shared.device)
     private var strips: [Strip] = []
     private var link: CADisplayLink?
     private var linkRate: Float = -1
+    private var panelRate: Float = 60
     private var hdr = false
     private var quality = Settings.shared.quality
     private var resolution = Settings.shared.resolution
@@ -271,11 +282,12 @@ final class GlowView: NSView {
         let backing = window?.backingScaleFactor ?? 2
         let scale = layoutSettings.resolution.renderScale(logicalSize: bounds.size, backing: backing, quality: quality)
         renderScale = scale
+        panelRate = max(1, Float(window?.screen?.maximumFramesPerSecond ?? 60))
         // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
         // (pulse + level + drop) and fades out by 1.42× its swelled reach. Give the strip the
         // full worst-case depth so the wash never hits a hard clipped edge.
         let depthFactor: CGFloat = laidOutMode == .lumn ? 1.5 * 1.42 * 1.43
-            : laidOutMode == .constellation ? 1.55 * 1.55 : 1.55 * 1.35
+            : laidOutMode == .constellation ? 1.25 * 1.55 * 1.55 : 1.55 * 1.35
         let depth = min(ceil(CGFloat(laidOutThickness) * depthFactor) + 2, min(W, H) / 2)
         let sideHeight = max(H - 2 * depth, 0)
         let notch = notchRect(scale: 1)
@@ -318,8 +330,11 @@ final class GlowView: NSView {
 
     /// Something changed (settings, palette, display, sound started): make sure frames render.
     func wake() {
-        guard visibleOnScreen else { return }
-        setRate(wakeRate())
+        guard visibleOnScreen, let link else { return }
+        // Metadata updates can be frequent. Avoid a 120 -> 60 -> 120 Hz switch
+        // and invalidating the compositor delay estimate for each update.
+        let limit = min(panelRate, Settings.shared.frameRateLimit.fps ?? panelRate)
+        if link.isPaused || linkRate <= 0 || linkRate > limit { setRate(wakeRate()) }
     }
 
     /// A starting rate that never exceeds an explicit frame-rate cap. The next engine frame picks
@@ -341,8 +356,7 @@ final class GlowView: NSView {
             return
         }
         link.isPaused = !visibleOnScreen
-        let panel = Float(window?.screen?.maximumFramesPerSecond ?? 60)
-        let requested = min(rate, max(panel, 1))
+        let requested = min(rate, panelRate)
         guard requested != linkRate else { return }
         linkRate = requested
         presentDelay.reset()
@@ -357,8 +371,10 @@ final class GlowView: NSView {
         let refresh = max(link.targetTimestamp - link.timestamp, 1.0 / 240)
         let shown = target + (presentDelay.value ?? refresh)
         let f = engine.frame(at: shown)
-        draw(f, target: target)
-        setRate(engine.wantedFrameRate)
+        // Never pause with the previous frame still on screen after a dropped
+        // draw. Retry a settled fade once a GPU slot is available.
+        let submitted = draw(f, target: target)
+        if submitted || engine.wantedFrameRate > 0 { setRate(engine.wantedFrameRate) }
     }
 
     /// Notch rectangle in screen points times `scale` (top-left origin), or zero.
@@ -393,39 +409,42 @@ final class GlowView: NSView {
         u.accent = f.accent
         u.quality = quality.level
         u.notch = notchRect(scale: scale)
-        for i in 0..<min(f.eq.count, 24) { u.bands[i] = f.eq[i] }
+        u.bands = f.eq
         u.drop = f.drop
         u.eqAmount = f.eqAmount
         return u
     }
 
-    private func draw(_ f: LightFrame, target: Double) {
+    private func draw(_ f: LightFrame, target: Double) -> Bool {
         let admitted = framesInFlight.withLock { count -> Bool in
             guard count < 2 else { return false }
             count += 1
             return true
         }
-        guard admitted else { return }
+        guard admitted else { return false }
         let inFlight = framesInFlight
+        var committed = false
+        defer { if !committed { inFlight.withLock { $0 -= 1 } } }
         guard let cmd = GlowRenderer.shared.queue.makeCommandBuffer(),
-              let lut = GlowRenderer.shared.lut(for: f) else {
-            inFlight.withLock { $0 -= 1 }
-            return
-        }
+              let lut = palette.lut(for: f),
+              let format = strips.first?.layer.pixelFormat,
+              let pipeline = GlowRenderer.shared.pipeline(for: format) else { return false }
         frameIndex &+= 1
         let scale = renderScale
         var u = uniforms(for: f, scale: scale)
         var drawables: [CAMetalDrawable] = []
+        drawables.reserveCapacity(strips.count)
 
         for strip in strips where !strip.layer.isHidden {
             let l = strip.layer
-            guard let drawable = l.nextDrawable(), let pipeline = GlowRenderer.shared.pipeline(for: l.pixelFormat) else { continue }
+            // Present a complete rim, or keep the previous one if a drawable is unavailable.
+            guard let drawable = l.nextDrawable() else { return false }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
             pass.colorAttachments[0].loadAction = .clear
             pass.colorAttachments[0].storeAction = .store
             pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { continue }
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return false }
             if f.intensity > 0.0005 {
                 u.origin = SIMD2(Float(strip.rect.minX * scale), Float(strip.rect.minY * scale))
                 u.stripSize = SIMD2(Float(l.drawableSize.width), Float(l.drawableSize.height))
@@ -443,13 +462,12 @@ final class GlowView: NSView {
             }
             drawables.append(drawable)
         }
-        guard !drawables.isEmpty else {
-            inFlight.withLock { $0 -= 1 }
-            return
-        }
+        guard !drawables.isEmpty else { return false }
         for d in drawables { cmd.present(d) }
         cmd.addCompletedHandler { _ in inFlight.withLock { $0 -= 1 } }
+        committed = true
         cmd.commit()
+        return true
     }
 }
 
@@ -513,10 +531,10 @@ final class OverlayController {
                 self?.wakeAll()
             }
         }
-        nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { note in
+        nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let w = note.object as? OverlayWindow else { return }
-                w.glow.setVisibleOnScreen(w.occlusionState.contains(.visible))
+                w.glow.setVisibleOnScreen(self?.locked == false && w.occlusionState.contains(.visible))
             }
         }
         // Entering or leaving a fullscreen Space can drop us behind; re-assert right away and once
@@ -617,6 +635,7 @@ final class OverlayController {
             } else {
                 let w = OverlayWindow(screen: screen)
                 windows[screen.displayID] = w
+                if locked { w.glow.setVisibleOnScreen(false) }
                 w.orderFrontRegardless()
             }
         }
