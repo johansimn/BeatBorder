@@ -122,6 +122,21 @@ class LightEngineTests(unittest.TestCase):
         finally:
             h.close()
 
+    def test_constellation_shooting_star_follows_moving_lights(self):
+        h = EngineHarness(mode=AnimationMode.CONSTELLATION, equalizer=True, movingLights=True)
+        try:
+            for _ in range(30):
+                f = h.frame()
+            self.assertTrue(f.constellation)
+            self.assertEqual(f.eq_amount, 0.0)
+            self.assertGreater(f.streaks, 0.5)
+            h.store.update(movingLights=False)
+            for _ in range(90):
+                f = h.frame()
+            self.assertLess(f.streaks, 0.1)
+        finally:
+            h.close()
+
     def test_punch_zero_stops_beat_flashes_but_keeps_music_alive(self):
         h = EngineHarness(sensitivity=0.0)
         try:

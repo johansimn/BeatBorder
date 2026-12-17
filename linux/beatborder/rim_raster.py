@@ -177,7 +177,7 @@ class RimRaster:
         self._links: List[Tuple[float, float, float, float, float, float, float, float]] = []
         self._c_lut: List[OKLab] = []
         self._c_drive = self._c_pulse = self._c_level = self._c_drop = 0.0
-        self._c_travel = self._c_accent = self._c_phase = self._c_intensity = self._c_reach = 0.0
+        self._c_travel = self._c_accent = self._c_streaks = self._c_phase = self._c_intensity = self._c_reach = self._c_th = 0.0
         self._c_rim_np = None
         self._c_neb_np = None
         self._c_rim_pts = None
@@ -283,9 +283,7 @@ class RimRaster:
     def _streak(pos: float, head: float, length: float) -> float:
         d = pos - head + 0.5
         d = d - math.floor(d) - 0.5
-        tail = math.exp(-max(-d, 0.0) / length)
-        nose = math.exp(-max(d, 0.0) / (length * 0.22))
-        return tail * nose
+        return math.exp(-abs(d) / (length * 0.22 if d > 0.0 else length)) * (1.0 - _csmooth(0.38, 0.50, abs(d)))
 
     def _prepare_perimeter(self, f: LightFrame) -> None:
         lut = f.lut
@@ -302,7 +300,7 @@ class RimRaster:
                 self._col_g[i] = rgb[1] * 255.0
                 self._col_b[i] = rgb[2] * 255.0
                 w3 = math.cos(2 * math.pi * 3.0 * (pos + f.travel))
-                w6 = math.cos(2 * math.pi * 6.0 * (pos + 1.25 * f.travel) + 0.8)
+                w6 = math.cos(2 * math.pi * (6.0 * pos + 8.0 * f.travel) + 0.8)
                 lobe = _clamp(0.5 + 0.40 * w3 + 0.15 * w6, 0.0, 1.0)
                 wash_w = 1.85 * (lobe ** 1.35)
                 self._k_tube[i] = 0.90
@@ -450,16 +448,18 @@ class RimRaster:
         self._c_drop = f.drop
         self._c_travel = f.travel
         self._c_accent = f.accent
+        self._c_streaks = f.streaks
         self._c_phase = f.phase
         self._c_intensity = f.intensity
         self._c_drive = f.intensity * (0.86 + 0.20 * f.level)
-        th = max(self.thickness0 * (1 + 0.32 * f.pulse + 0.07 * f.level + 0.14 * f.drop), 1.0)
+        th = self._c_th = max(self.thickness0 * (1 + 0.32 * f.pulse + 0.07 * f.level + 0.14 * f.drop), 1.0)
         c_reach = self._c_reach = th * 1.22
         cell = max(self.thickness0 * 0.50, 38.0)
         beat = 1.0 + 0.55 * f.pulse + 0.16 * f.level + 0.20 * f.drop
         clock = f.clock_value
         blend = max(self.thickness0 * 0.6, 1.0)
         limit = min(c_reach * 1.35, self.depth - 0.5)
+        q = int(_clamp(f.quality, 0, 2))
         white = OKLab(1.0, 0.0, 0.0)
         W, H = self.W, self.H
         max_cx = int(math.ceil(W / cell)) + 1
@@ -480,18 +480,22 @@ class RimRaster:
                 tw = 0.58 + 0.42 * math.sin(clock * (0.7 + 1.4 * hx) + hy * _TAU + f.phase * _TAU)
                 tw = 0.42 + 0.58 * max(tw, 0.0)
                 pos = self._rim_index(sx, sy, blend) / self.perimeter
-                wave = 0.72 + 0.28 * math.sin(pos * 14.0 - clock * 0.9 + hy * _TAU)
+                wave = 0.72 + 0.28 * math.sin(pos * 12.5663706 - clock * 0.9 + hy * _TAU)
                 col = self._lut_at(self._c_lut, _cfrac((sx + sy * 0.63) / (W + H) + f.phase))
                 anchor = _csmooth(0.82, 0.98, hx)
                 hot = col.lerp(white, 0.52 + 0.30 * anchor).srgb
                 radius = (1.0 + 2.4 * hy) * (0.82 + 0.34 * tw) * (1.0 + 0.38 * f.pulse) * (1.0 + 1.6 * anchor)
                 weight = fade * tw * beat * wave
                 self._stars.append((sx, sy, radius, weight, anchor, hot[0], hot[1], hot[2]))
-                for k in (0, 1):
-                    nx_cell = cx + (1 if k == 0 else 0)
-                    ny_cell = cy + (0 if k == 0 else 1)
+                if hy > 0.80:
+                    continue
+                connections = 1 if q < 1 else (3 if (hy < 0.38 and q >= 2) else 2)
+                for k in range(connections):
+                    side = (0 if hy < 0.5 else 1) if q < 1 else k
+                    nx_cell = cx + (1 if side in (0, 2) else 0)
+                    ny_cell = cy + (0 if side == 0 else (1 if side == 1 else (1 if hx < 0.65 else -1)))
                     nhx, nhy = _chash2(nx_cell, ny_cell)
-                    if nhx < 0.25 or hy > 0.80:
+                    if nhx < 0.30:
                         continue
                     ndrift_x = math.sin(clock * 0.07 + nhy * _TAU) * cell * 0.10
                     ndrift_y = math.cos(clock * 0.06 + nhx * _TAU) * cell * 0.10
@@ -504,8 +508,9 @@ class RimRaster:
                     length = math.hypot(dx, dy)
                     if length > cell * 1.50:
                         continue
+                    near_end = 1.0 - _csmooth(c_reach * 0.55, c_reach * 1.35, nds)
                     link_col = col.lerp(white, 0.35).srgb
-                    alpha_base = (1.0 - length / (cell * 1.50)) * fade * (0.28 + 0.26 * f.pulse + 0.10 * f.level)
+                    alpha_base = (1.0 - length / (cell * 1.50)) * min(fade, near_end) * (0.28 + 0.26 * f.pulse + 0.10 * f.level)
                     self._links.append((sx, sy, nx, ny, alpha_base,
                                         link_col[0], link_col[1], link_col[2]))
         per = self.perimeter
@@ -567,35 +572,38 @@ class RimRaster:
         p = self._p_np[strip]
         r = self._row_np[strip]
         drive = self._c_drive
-        rim_scale = max(self.thickness0 * 0.075, 1.0)
+        th = max(self._c_th, 1.0)
         neb_scale = max(self.thickness0 * 0.62, 1.0)
-        veil_reach = max(self._c_reach * 1.55, 1.0)
-        shoot_head = _cfrac(self._c_travel)
-        shoot_col = self._lut_at(self._c_lut, _cfrac(self._c_travel + 0.12)).lerp(OKLab(1, 0, 0), 0.68).srgb
-        shoot_base = 0.30 + 0.70 * self._c_accent
-        rim_k = 0.16 + 0.10 * self._c_pulse
-        rim_a = 0.10 + 0.08 * self._c_pulse
+        tr = _cfrac(self._c_travel)
+        band = _clamp(th * 0.028, 1.25, 5.0)
+        shoot_col = self._lut_at(self._c_lut, _cfrac(tr + 0.12)).lerp(OKLab(1, 0, 0), 0.56).srgb
+        shoot_base = (0.32 + 0.68 * self._c_accent) * self._c_streaks
+        rim_k = 0.92 + 0.25 * self._c_pulse
+        rim_a = 0.88 + 0.12 * self._c_pulse
         neb_k = 0.030 + 0.045 * self._c_pulse
-        veil_k = 0.36 * min(1.0, self._c_intensity)
+        veil_k = 0.20 * min(1.0, self._c_intensity)
         d = r.astype(_np.float64) + 0.5
         pos = (p.astype(_np.float64) + 0.5) / self.perimeter
-        rim = _np.exp(-d / rim_scale)
-        dd = pos - shoot_head + 0.5
+        arc = 0.5 + 0.5 * _np.cos(12.5663706 * (pos - tr))
+        rim = _np.exp(-d / band) * (0.18 + 0.82 * arc)
+        dd = pos - tr + 0.5
         dd = dd - _np.floor(dd) - 0.5
-        shoot_raw = (_np.exp(-_np.maximum(-dd, 0.0) / 0.052)
-                     * _np.exp(-_np.maximum(dd, 0.0) / (0.052 * 0.22)) * shoot_base)
-        veil = (veil_k * (1.0 - _np_smoothstep(0.0, veil_reach, d))
-                * (1.0 - _np_smoothstep(self.depth * 0.88, self.depth, d)))
+        abs_dd = _np.abs(dd)
+        shoot_raw = (_np.exp(-abs_dd / _np.where(dd > 0.0, 0.105 * 0.22, 0.105))
+                     * (1.0 - _np_smoothstep(0.38, 0.50, abs_dd))
+                     * shoot_base * _np.exp(-d / (band * 2.4)))
+        veil = veil_k * (1.0 - _np_smoothstep(0.0, th * 1.55, d))
+        edge_fade_all = (1.0 - _np_smoothstep(1.20 * th, 1.55 * th, d)).reshape(height, width)
         rim_col = self._c_rim_np[p]
-        neb_col = self._c_neb_np[p]
         neb_f = neb_k * _np.exp(-d / neb_scale)
-        rr = neb_col[:, 0] * neb_f + rim_col[:, 0] * rim * rim_k + shoot_col[0] * shoot_raw * 0.85 + 0.010 * veil
-        gg = neb_col[:, 1] * neb_f + rim_col[:, 1] * rim * rim_k + shoot_col[1] * shoot_raw * 0.85 + 0.012 * veil
-        bb = neb_col[:, 2] * neb_f + rim_col[:, 2] * rim * rim_k + shoot_col[2] * shoot_raw * 0.85 + 0.030 * veil
-        aa = _np.clip((rim * rim_a + shoot_raw * 0.80 + 0.012) * drive + veil, 0.0, 1.0)
-        red = _np.clip(rr * drive, 0.0, aa)
-        green = _np.clip(gg * drive, 0.0, aa)
-        blue = _np.clip(bb * drive, 0.0, aa)
+        rr = rim_col[:, 0] * neb_f + rim_col[:, 0] * rim * rim_k + shoot_col[0] * shoot_raw * 0.85 + 0.010 * veil
+        gg = rim_col[:, 1] * neb_f + rim_col[:, 1] * rim * rim_k + shoot_col[1] * shoot_raw * 0.85 + 0.012 * veil
+        bb = rim_col[:, 2] * neb_f + rim_col[:, 2] * rim * rim_k + shoot_col[2] * shoot_raw * 0.85 + 0.030 * veil
+        edge_flat = edge_fade_all.reshape(-1)
+        aa = _np.clip((rim * rim_a + shoot_raw * 0.80 + 0.012) * drive + veil, 0.0, 1.0) * edge_flat
+        red = _np.clip(rr * drive * edge_flat, 0.0, aa)
+        green = _np.clip(gg * drive * edge_flat, 0.0, aa)
+        blue = _np.clip(bb * drive * edge_flat, 0.0, aa)
         A = _np.clip(_np.rint(aa * 255.0), 0, 255).astype(_np.uint8)
         R = _np.minimum(A, _np.clip(_np.rint(red * 255.0), 0, 255).astype(_np.uint8))
         G = _np.minimum(A, _np.clip(_np.rint(green * 255.0), 0, 255).astype(_np.uint8))
@@ -625,9 +633,10 @@ class RimRaster:
             pax, pay = px - x1, py - y1
             h = _np.clip((pax * bax + pay * bay) / max(bax * bax + bay * bay, 1e-4), 0.0, 1.0)
             dx, dy = pax - bax * h, pay - bay * h
-            ld = _np.sqrt(dx * dx + dy * dy)
-            line = _np.exp(-(ld * ld) / max(line_w * line_w, 1e-3))
-            la = _np.where(line >= 0.002, line * alpha_base, 0.0)
+            ld2 = dx * dx + dy * dy
+            line = _np.exp(-ld2 / max(line_w * line_w, 1e-3))
+            ef = edge_fade_all[y0 - sy0:y1i - sy0 + 1, x0 - sx0:x1i - sx0 + 1]
+            la = _np.where(line >= 0.002, line * alpha_base * ef, 0.0)
             if not bool(_np.any(la >= 0.002)):
                 continue
             self._np_add_pixels(out[y0 - sy0:y1i - sy0 + 1, x0 - sx0:x1i - sx0 + 1],
@@ -646,15 +655,12 @@ class RimRaster:
             dx, dy = px - sx, py - sy
             d2 = dx * dx + dy * dy
             r2 = max(rad * rad, 1e-3)
-            core = _np.exp(-d2 / r2)
             halo = _np.exp(-d2 / (r2 * 4.0))
-            sa = (core * 0.95 + halo * 0.32) * weight
-            if anchor > 0.01:
-                gx = (_np.exp(-_np.abs(dx) / max(rad * 0.7, 1.0))
-                      * _np.exp(-_np.abs(dy) / max(rad * 6.0, 1.0)))
-                gy = (_np.exp(-_np.abs(dy) / max(rad * 0.7, 1.0))
-                      * _np.exp(-_np.abs(dx) / max(rad * 6.0, 1.0)))
-                sa = sa + (gx + gy) * 0.18 * anchor * weight
+            core = halo * halo * halo * halo
+            denom = max(1.0, rad * 2.1)
+            glint = (1.0 - _np_smoothstep(0.91, 1.08, _np.sqrt(_np.abs(dx) / denom) + _np.sqrt(_np.abs(dy) / denom))) * (0.36 + 0.62 * anchor)
+            ef = edge_fade_all[y0 - sy0:y1i - sy0 + 1, x0 - sx0:x1i - sx0 + 1]
+            sa = (core * 0.95 + halo * 0.32 + glint) * weight * ef
             sa = _np.where(sa >= 0.002, sa, 0.0)
             if not bool(_np.any(sa >= 0.002)):
                 continue
@@ -678,18 +684,18 @@ class RimRaster:
         p_idx = self._p_index[strip]
         r_idx = self._row_index[strip]
         drive = self._c_drive
-        rim_scale = max(self.thickness0 * 0.075, 1.0)
+        th = max(self._c_th, 1.0)
         neb_scale = max(self.thickness0 * 0.62, 1.0)
-        veil_reach = max(self._c_reach * 1.55, 1.0)
-        shoot_head = _cfrac(self._c_travel)
-        shoot_col = self._lut_at(self._c_lut, _cfrac(self._c_travel + 0.12)).lerp(OKLab(1, 0, 0), 0.68).srgb
-        shoot_base = 0.30 + 0.70 * self._c_accent
-        rim_k = 0.16 + 0.10 * self._c_pulse
-        rim_a = 0.10 + 0.08 * self._c_pulse
+        tr = _cfrac(self._c_travel)
+        band = _clamp(th * 0.028, 1.25, 5.0)
+        shoot_col = self._lut_at(self._c_lut, _cfrac(tr + 0.12)).lerp(OKLab(1, 0, 0), 0.56).srgb
+        shoot_base = (0.32 + 0.68 * self._c_accent) * self._c_streaks
+        rim_k = 0.92 + 0.25 * self._c_pulse
+        rim_a = 0.88 + 0.12 * self._c_pulse
         neb_k = 0.030 + 0.045 * self._c_pulse
-        veil_k = 0.36 * min(1.0, self._c_intensity)
+        veil_k = 0.20 * min(1.0, self._c_intensity)
         per = self.perimeter
-        rim_pts, neb_pts = self._c_rim_pts, self._c_neb_pts
+        rim_pts = self._c_rim_pts
         for j in range(height):
             base = j * width
             for i in range(width):
@@ -697,20 +703,20 @@ class RimRaster:
                 p = p_idx[k]
                 d = r_idx[k] + 0.5
                 pos = (p + 0.5) / per
-                rim = math.exp(-d / rim_scale)
-                shoot_raw = self._streak(pos, shoot_head, 0.052) * shoot_base
-                veil = (veil_k * (1.0 - _csmooth(0.0, veil_reach, d))
-                        * (1.0 - _csmooth(self.depth * 0.88, self.depth, d)))
+                arc = 0.5 + 0.5 * math.cos(12.5663706 * (pos - tr))
+                rim = math.exp(-d / band) * (0.18 + 0.82 * arc)
+                shoot_raw = self._streak(pos, tr, 0.105) * shoot_base * math.exp(-d / (band * 2.4))
+                veil = veil_k * (1.0 - _csmooth(0.0, th * 1.55, d))
+                edge_fade = 1.0 - _csmooth(1.20 * th, 1.55 * th, d)
                 rim_col = rim_pts[p]
-                neb_col = neb_pts[p]
                 neb_f = neb_k * math.exp(-d / neb_scale)
-                r = neb_col[0] * neb_f + rim_col[0] * rim * rim_k + shoot_col[0] * shoot_raw * 0.85 + 0.010 * veil
-                g = neb_col[1] * neb_f + rim_col[1] * rim * rim_k + shoot_col[1] * shoot_raw * 0.85 + 0.012 * veil
-                b = neb_col[2] * neb_f + rim_col[2] * rim * rim_k + shoot_col[2] * shoot_raw * 0.85 + 0.030 * veil
-                a = _clamp((rim * rim_a + shoot_raw * 0.80 + 0.012) * drive + veil, 0.0, 1.0)
-                r = _clamp(r * drive, 0.0, a)
-                g = _clamp(g * drive, 0.0, a)
-                b = _clamp(b * drive, 0.0, a)
+                r = rim_col[0] * neb_f + rim_col[0] * rim * rim_k + shoot_col[0] * shoot_raw * 0.85 + 0.010 * veil
+                g = rim_col[1] * neb_f + rim_col[1] * rim * rim_k + shoot_col[1] * shoot_raw * 0.85 + 0.012 * veil
+                b = rim_col[2] * neb_f + rim_col[2] * rim * rim_k + shoot_col[2] * shoot_raw * 0.85 + 0.030 * veil
+                a = _clamp((rim * rim_a + shoot_raw * 0.80 + 0.012) * drive + veil, 0.0, 1.0) * edge_fade
+                r = _clamp(r * drive * edge_fade, 0.0, a)
+                g = _clamp(g * drive * edge_fade, 0.0, a)
+                b = _clamp(b * drive * edge_fade, 0.0, a)
                 A = int(_clamp(round(a * 255.0), 0, 255))
                 R = min(A, int(_clamp(round(r * 255.0), 0, 255)))
                 G = min(A, int(_clamp(round(g * 255.0), 0, 255)))
@@ -736,6 +742,10 @@ class RimRaster:
             for py in range(y0, y1i + 1):
                 row = (py - sy0) * width
                 for px in range(x0, x1i + 1):
+                    idx = row + (px - sx0)
+                    ef = 1.0 - _csmooth(1.20 * th, 1.55 * th, r_idx[idx] + 0.5)
+                    if ef <= 0.001:
+                        continue
                     pax, pay = px + 0.5 - x1, py + 0.5 - y1
                     h = _clamp((pax * bax + pay * bay) / max(bax * bax + bay * bay, 1e-4), 0.0, 1.0)
                     dx, dy = pax - bax * h, pay - bay * h
@@ -743,8 +753,8 @@ class RimRaster:
                     line = math.exp(-ld2 / max(line_w * line_w, 1e-3))
                     if line < 0.002:
                         continue
-                    la = line * alpha_base
-                    self._add_pixel(out, row + (px - sx0), lr * la * drive, lg * la * drive,
+                    la = line * alpha_base * ef
+                    self._add_pixel(out, idx, lr * la * drive, lg * la * drive,
                                     lb * la * drive, la * 0.55 * drive)
         for (sx, sy, rad, weight, anchor, sr, sg, sb) in self._stars:
             if weight <= 0.001:
@@ -754,23 +764,23 @@ class RimRaster:
             y0 = max(sy0, int(math.floor(sy - rad * 3.0)))
             y1i = min(y_limit, int(math.ceil(sy + rad * 3.0)))
             r2 = max(rad * rad, 1e-3)
-            anchored = anchor > 0.01
-            rx, ry = max(rad * 0.7, 1.0), max(rad * 6.0, 1.0)
+            denom = max(1.0, rad * 2.1)
             for py in range(y0, y1i + 1):
                 row = (py - sy0) * width
                 for px in range(x0, x1i + 1):
+                    idx = row + (px - sx0)
+                    ef = 1.0 - _csmooth(1.20 * th, 1.55 * th, r_idx[idx] + 0.5)
+                    if ef <= 0.001:
+                        continue
                     dx, dy = px + 0.5 - sx, py + 0.5 - sy
                     d2 = dx * dx + dy * dy
-                    core = math.exp(-d2 / r2)
                     halo = math.exp(-d2 / (r2 * 4.0))
-                    sa = (core * 0.95 + halo * 0.32) * weight
-                    if anchored:
-                        gx = math.exp(-abs(dx) / rx) * math.exp(-abs(dy) / ry)
-                        gy = math.exp(-abs(dy) / rx) * math.exp(-abs(dx) / ry)
-                        sa += (gx + gy) * 0.18 * anchor * weight
+                    core = halo * halo * halo * halo
+                    glint = (1.0 - _csmooth(0.91, 1.08, math.sqrt(abs(dx) / denom) + math.sqrt(abs(dy) / denom))) * (0.36 + 0.62 * anchor)
+                    sa = (core * 0.95 + halo * 0.32 + glint) * weight * ef
                     if sa < 0.002:
                         continue
-                    self._add_pixel(out, row + (px - sx0), sr * sa * drive, sg * sa * drive,
+                    self._add_pixel(out, idx, sr * sa * drive, sg * sa * drive,
                                     sb * sa * drive, sa * 0.82 * drive)
         return bytes(out)
 

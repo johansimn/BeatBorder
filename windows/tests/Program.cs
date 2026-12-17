@@ -442,22 +442,29 @@ static class Program
 
         var oldMode = Settings.Current.Mode;
         var oldLimit = Settings.Current.FrameRateLimit;
+        var oldMoving = Settings.Current.MovingLights;
         try
         {
-            Settings.Update(s => { s.Mode = AnimationMode.Constellation; s.FrameRateLimit = FrameRateLimit.Fps60; });
+            Settings.Update(s => { s.Mode = AnimationMode.Constellation; s.FrameRateLimit = FrameRateLimit.Fps60; s.MovingLights = true; });
             BeatState.Reset();
             BeatState.Update(s => s.LastSoundTime = 100.5);
             var engine = new LightEngine();
             _ = engine.Frame(100.0);
             var frame = engine.Frame(100.2);
+            for (int i = 1; i <= 15; i++) frame = engine.Frame(100.2 + i * 0.05);
             Check(frame.Constellation && !frame.Lumn, "LightEngine marks Constellation frames");
             Check(engine.WantedFrameRate > 0 && engine.WantedFrameRate <= 60.01f, "FrameRateLimit caps active FPS");
             Check(frame.EqAmount == 0, "Constellation does not use the equalizer");
+            Check(frame.Streaks > 0.5f, "Constellation enables shooting star when MovingLights is on");
+
+            Settings.Update(s => { s.MovingLights = false; });
+            for (int i = 1; i <= 30; i++) frame = engine.Frame(101.0 + i * 0.05);
+            Check(frame.Streaks < 0.1f, "Constellation hides shooting star when MovingLights is off");
         }
         finally
         {
             BeatState.Reset();
-            Settings.Update(s => { s.Mode = oldMode; s.FrameRateLimit = oldLimit; });
+            Settings.Update(s => { s.Mode = oldMode; s.FrameRateLimit = oldLimit; s.MovingLights = oldMoving; });
         }
     }
 

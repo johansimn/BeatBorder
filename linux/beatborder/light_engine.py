@@ -528,7 +528,7 @@ class LightEngine:
             flow_rate = ((1.0 / self._tempo) / 0.9 / 2.0) if (extreme and self._tempo > 0) else (1.0 + 1.8 * highs * self._eq_amount)
             if mode != AnimationMode.STILL and not self._reduce_motion:
                 self._clock += dt * flow_rate * motion
-        streaks_target = 1.0 if (s.movingLights and not lumn and not constellation) else 0.0
+        streaks_target = 1.0 if (s.movingLights and not lumn) else 0.0
         self._streaks += (streaks_target - self._streaks) * (1.0 - math.exp(-dt / 0.4))
 
         if gentle:
@@ -574,7 +574,7 @@ class LightEngine:
         settling = (self._eq_amount > 0.003 or self._kick > 0.003 or self._drop > 0.01 or f.pulse > 0.003
                     or f.accent > 0.003
                     or (not breathing and abs(self._level - target_level) > 0.003)
-                    or abs(self._streaks - (1.0 if s.movingLights and not lumn and not constellation else 0.0)) > 0.003
+                    or abs(self._streaks - (1.0 if s.movingLights and not lumn else 0.0)) > 0.003
                     or abs(self._color_step_target - self._color_step) > 0.001
                     or (0 < self._rest < 1))
         if (self.hearing_music or fading or colors_moving or settling or now < self._awake_until):

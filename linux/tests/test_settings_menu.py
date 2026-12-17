@@ -169,6 +169,10 @@ class MenuParityTests(unittest.TestCase):
         self.assertFalse(next(c for c in more.children if c.label == "Moving Lights").enabled)
         self.assertFalse(next(c for c in more.children if c.label == "Equalizer Edges").enabled)
         self.assertTrue(next(c for c in more.children if c.label == "Start with Linux").enabled)
+        con_entries = build_menu(SettingsData(mode=AnimationMode.CONSTELLATION))
+        con_more = next(e for e in con_entries if e.label == "More")
+        self.assertTrue(next(c for c in con_more.children if c.label == "Moving Lights").enabled)
+        self.assertFalse(next(c for c in con_more.children if c.label == "Equalizer Edges").enabled)
         colors = next(e for e in entries if e.label == "Colors")
         self.assertEqual([c.label for c in colors.children if c.action == "settings.set" and c.value[0] == "colorStyle"],
                          ["True Match", "Vibrant", "True Whites & Blacks"])

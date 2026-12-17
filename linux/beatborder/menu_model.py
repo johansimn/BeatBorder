@@ -144,7 +144,7 @@ def build_menu(s: SettingsData, *, track_title: str = "", track_artist: str = ""
     ]))
     neon = s.mode not in (AnimationMode.LUMN, AnimationMode.CONSTELLATION)
     more.append(_item("Moving Lights", "settings.toggle", "movingLights",
-                      checked=s.movingLights, enabled=neon))
+                      checked=s.movingLights, enabled=s.mode != AnimationMode.LUMN))
     more.append(_item("Equalizer Edges", "settings.toggle", "equalizer",
                       checked=s.equalizer, enabled=neon))
     more.append(_item("Reduce Flashing", "settings.toggle", "reduceFlashing", checked=s.reduceFlashing))

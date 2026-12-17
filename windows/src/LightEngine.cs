@@ -394,7 +394,7 @@ sealed class LightEngine
             double flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : 1 + 1.8 * highs * eqAmount;
             if (mode != AnimationMode.Still && !reduceMotion) clock += dt * flowRate * motion;
         }
-        streaks += (((s.MovingLights && !lumn && !constellation) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
+        streaks += (((s.MovingLights && !lumn) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
 
         if (gentle)
         {
@@ -441,7 +441,7 @@ sealed class LightEngine
         bool breathing = !HearingMusic && mode != AnimationMode.Still && !reduceMotion && rest < 1;
         bool settling = eqAmount > 0.003f || kick > 0.003f || drop > 0.01f || pulse > 0.003f || accent > 0.003f
             || (!breathing && MathF.Abs(level - targetLevel) > 0.003f)
-            || MathF.Abs(streaks - ((s.MovingLights && !lumn && !constellation) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
+            || MathF.Abs(streaks - ((s.MovingLights && !lumn) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1);
         double awakeUntil = BitConverter.Int64BitsToDouble(Interlocked.Read(ref awakeUntilBits));
         if (HearingMusic || fading || colorsMoving || settling || now < awakeUntil) WantedFrameRate = maxRate;

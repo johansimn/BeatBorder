@@ -38,7 +38,7 @@ sealed class RimRaster
     readonly List<StarSprite> stars = new();
     readonly List<LinkSprite> links = new();
     OKLab[] cLut = Array.Empty<OKLab>();
-    float cDrive, cPulse, cLevel, cDrop, cTravel, cAccent, cPhase, cIntensity, cReach;
+    float cDrive, cPulse, cLevel, cDrop, cTravel, cAccent, cStreaks, cPhase, cIntensity, cReach, cTh;
 
     const int CurveSize = 4096;
     const float CurveScale = 256f;
@@ -200,10 +200,11 @@ sealed class RimRaster
         if (f.Lut.Length == 0) return;
         cLut = f.Lut;
         cPulse = f.Pulse; cLevel = f.Level; cDrop = f.Drop;
-        cTravel = f.Travel; cAccent = f.Accent; cPhase = f.Phase;
+        cTravel = f.Travel; cAccent = f.Accent; cStreaks = f.Streaks; cPhase = f.Phase;
         cIntensity = f.Intensity;
         cDrive = f.Intensity * (0.86f + 0.20f * f.Level);
         float th = MathF.Max(thickness0 * (1 + 0.32f * f.Pulse + 0.07f * f.Level + 0.14f * f.Drop), 1f);
+        cTh = th;
         cReach = th * 1.22f;
         float cell = MathF.Max(thickness0 * 0.50f, 38f);
         float lineW = MathF.Max(1f, thickness0 * 0.009f);
@@ -211,6 +212,7 @@ sealed class RimRaster
         float clock = f.ClockValue;
         float blend = MathF.Max(thickness0 * 0.6f, 1f);
         float limit = MathF.Min(cReach * 1.35f, Depth - 0.5f);
+        int q = Math.Clamp(f.Quality, 0, 2);
         var white = new OKLab(1, 0, 0);
         int maxCx = (int)MathF.Ceiling(W / cell) + 1;
         int maxCy = (int)MathF.Ceiling(H / cell) + 1;
@@ -230,7 +232,7 @@ sealed class RimRaster
                 float tw = 0.58f + 0.42f * MathF.Sin(clock * (0.7f + 1.4f * h.x) + h.y * 6.2831853f + f.Phase * 6.2831853f);
                 tw = 0.42f + 0.58f * MathF.Max(tw, 0f);
                 float pos = RimPositionAt(sx, sy, blend);
-                float wave = 0.72f + 0.28f * MathF.Sin(pos * 14f - clock * 0.9f + h.y * 6.2831853f);
+                float wave = 0.72f + 0.28f * MathF.Sin(pos * 12.5663706f - clock * 0.9f + h.y * 6.2831853f);
                 var col = LutAt(cLut, Frac((sx + sy * 0.63f) / (W + H) + f.Phase));
                 float anchor = Smooth(0.82f, 0.98f, h.x);
                 var hot = col.Lerp(white, 0.52f + 0.30f * anchor).Srgb;
@@ -240,11 +242,15 @@ sealed class RimRaster
                     X = sx, Y = sy, Radius = radius, Weight = fade * tw * beat * wave, Anchor = anchor,
                     R = hot.X, G = hot.Y, B = hot.Z,
                 });
-                for (int k = 0; k < 2; k++)
+                if (h.y > 0.80f) continue;
+                int connections = q < 1 ? 1 : ((h.y < 0.38f && q >= 2) ? 3 : 2);
+                for (int k = 0; k < connections; k++)
                 {
-                    int nxCell = cx + (k == 0 ? 1 : 0), nyCell = cy + (k == 0 ? 0 : 1);
+                    int side = q < 1 ? (h.y < 0.5f ? 0 : 1) : k;
+                    int nxCell = cx + (side == 0 ? 1 : (side == 1 ? 0 : 1));
+                    int nyCell = cy + (side == 0 ? 0 : (side == 1 ? 1 : (h.x < 0.65f ? 1 : -1)));
                     var nh = Hash2(nxCell, nyCell);
-                    if (nh.x < 0.25f || h.y > 0.80f) continue;
+                    if (nh.x < 0.30f) continue;
                     float ndriftX = MathF.Sin(clock * 0.07f + nh.y * 6.2831853f) * cell * 0.10f;
                     float ndriftY = MathF.Cos(clock * 0.06f + nh.x * 6.2831853f) * cell * 0.10f;
                     float nx = (nxCell + 0.16f + 0.68f * nh.x) * cell + ndriftX;
@@ -254,11 +260,12 @@ sealed class RimRaster
                     float dx = nx - sx, dy = ny - sy;
                     float len = MathF.Sqrt(dx * dx + dy * dy);
                     if (len > cell * 1.50f) continue;
+                    float nearEnd = 1f - Smooth(cReach * 0.55f, cReach * 1.35f, nds);
                     var linkCol = col.Lerp(white, 0.35f).Srgb;
                     links.Add(new LinkSprite
                     {
                         X1 = sx, Y1 = sy, X2 = nx, Y2 = ny,
-                        AlphaBase = (1f - len / (cell * 1.50f)) * fade * (0.28f + 0.26f * f.Pulse + 0.10f * f.Level),
+                        AlphaBase = (1f - len / (cell * 1.50f)) * MathF.Min(fade, nearEnd) * (0.28f + 0.26f * f.Pulse + 0.10f * f.Level),
                         R = linkCol.X, G = linkCol.Y, B = linkCol.Z,
                     });
                 }
@@ -318,9 +325,7 @@ sealed class RimRaster
     {
         float d = pos - head + 0.5f;
         d = d - MathF.Floor(d) - 0.5f;
-        float tail = MathF.Exp(-Math.Max(-d, 0) / len);
-        float nose = MathF.Exp(-Math.Max(d, 0) / (len * 0.22f));
-        return tail * nose;
+        return MathF.Exp(-MathF.Abs(d) / (d > 0 ? len * 0.22f : len)) * (1f - Smooth(0.38f, 0.50f, MathF.Abs(d)));
     }
 
     void PreparePerimeter(LightFrame f)
@@ -344,7 +349,7 @@ sealed class RimRaster
                     var rgb = LutAt(lut, pos + f.Phase).Srgb;
                     colR[i] = rgb.X * 255; colG[i] = rgb.Y * 255; colB[i] = rgb.Z * 255;
                     float w3 = MathF.Cos(twoPiL * 3f * (pos + f.Travel));
-                    float w6 = MathF.Cos(twoPiL * 6f * (pos + 1.25f * f.Travel) + 0.8f);
+                    float w6 = MathF.Cos(twoPiL * (6f * pos + 8f * f.Travel) + 0.8f);
                     float lobe = Math.Clamp(0.5f + 0.40f * w3 + 0.15f * w6, 0f, 1f);
                     float washW = 1.85f * MathF.Pow(lobe, 1.35f);
                     kTube[i] = 0.90f;
@@ -429,16 +434,16 @@ sealed class RimRaster
         var lut = cLut;
         if (lut.Length == 0) return;
         float drive = cDrive;
-        float rimScale = MathF.Max(thickness0 * 0.075f, 1f);
         float nebScale = MathF.Max(thickness0 * 0.62f, 1f);
-        float veilReach = MathF.Max(cReach * 1.55f, 1f);
-        float shootHead = Frac(cTravel);
-        var shootCol = LutAt(lut, Frac(cTravel + 0.12f)).Lerp(new OKLab(1, 0, 0), 0.68f).Srgb;
-        float shootBase = 0.30f + 0.70f * cAccent;
-        float rimK = 0.16f + 0.10f * cPulse;
-        float rimA = 0.10f + 0.08f * cPulse;
+        float th = MathF.Max(cTh, 1f);
+        float tr = Frac(cTravel);
+        float band = Math.Clamp(th * 0.028f, 1.25f, 5.0f);
+        var shootCol = LutAt(lut, Frac(tr + 0.12f)).Lerp(new OKLab(1, 0, 0), 0.56f).Srgb;
+        float shootBase = (0.32f + 0.68f * cAccent) * cStreaks;
+        float rimK = 0.92f + 0.25f * cPulse;
+        float rimA = 0.88f + 0.12f * cPulse;
         float nebK = 0.030f + 0.045f * cPulse;
-        float veilK = 0.36f * MathF.Min(1f, cIntensity);
+        float veilK = 0.20f * MathF.Min(1f, cIntensity);
         int parts = Math.Clamp(Environment.ProcessorCount, 1, 8);
         Parallel.For(0, parts, part =>
         {
@@ -450,19 +455,20 @@ sealed class RimRaster
                 {
                     float d = rIdx[k] + 0.5f;
                     float pos = (pIdx[k] + 0.5f) / perimeter;
-                    float rim = MathF.Exp(-d / rimScale);
-                    float shootRaw = Streak(pos, shootHead, 0.052f) * shootBase;
-                    float veil = veilK * (1f - Smooth(0f, veilReach, d)) * (1f - Smooth(Depth * 0.88f, Depth, d));
+                    float arc = 0.5f + 0.5f * MathF.Cos(12.5663706f * (pos - tr));
+                    float rim = MathF.Exp(-d / band) * (0.18f + 0.82f * arc);
+                    float shootRaw = Streak(pos, tr, 0.105f) * shootBase * MathF.Exp(-d / (band * 2.4f));
+                    float veil = veilK * (1f - Smooth(0f, th * 1.55f, d));
+                    float edgeFade = 1f - Smooth(1.20f * th, 1.55f * th, d);
                     var rimCol = LutAt(lut, pos + cPhase).Srgb;
-                    var nebCol = LutAt(lut, pos + cPhase * 0.5f).Srgb;
                     float nebF = nebK * MathF.Exp(-d / nebScale);
-                    float r = nebCol.X * nebF + rimCol.X * rim * rimK + shootCol.X * shootRaw * 0.85f + 0.010f * veil;
-                    float g = nebCol.Y * nebF + rimCol.Y * rim * rimK + shootCol.Y * shootRaw * 0.85f + 0.012f * veil;
-                    float b = nebCol.Z * nebF + rimCol.Z * rim * rimK + shootCol.Z * shootRaw * 0.85f + 0.030f * veil;
-                    float a = Math.Clamp((rim * rimA + shootRaw * 0.80f + 0.012f) * drive + veil, 0f, 1f);
-                    r = Math.Clamp(r * drive, 0f, a);
-                    g = Math.Clamp(g * drive, 0f, a);
-                    b = Math.Clamp(b * drive, 0f, a);
+                    float r = rimCol.X * nebF + rimCol.X * rim * rimK + shootCol.X * shootRaw * 0.85f + 0.010f * veil;
+                    float g = rimCol.Y * nebF + rimCol.Y * rim * rimK + shootCol.Y * shootRaw * 0.85f + 0.012f * veil;
+                    float b = rimCol.Z * nebF + rimCol.Z * rim * rimK + shootCol.Z * shootRaw * 0.85f + 0.030f * veil;
+                    float a = Math.Clamp((rim * rimA + shootRaw * 0.80f + 0.012f) * drive + veil, 0f, 1f) * edgeFade;
+                    r = Math.Clamp(r * drive * edgeFade, 0f, a);
+                    g = Math.Clamp(g * drive * edgeFade, 0f, a);
+                    b = Math.Clamp(b * drive * edgeFade, 0f, a);
                     uint A = (uint)Math.Clamp((int)MathF.Round(a * 255f), 0, 255);
                     uint R = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(r * 255f), 0, 255));
                     uint G = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(g * 255f), 0, 255));
@@ -485,11 +491,14 @@ sealed class RimRaster
                 int row = (py - sy0) * width;
                 for (int px = x0; px <= x1; px++)
                 {
+                    int idx = row + (px - sx0);
+                    float edgeFade = 1f - Smooth(1.20f * th, 1.55f * th, rIdx[idx] + 0.5f);
+                    if (edgeFade <= 0.001f) continue;
                     float ld = SegmentDistance(px + 0.5f, py + 0.5f, link.X1, link.Y1, link.X2, link.Y2);
                     float line = MathF.Exp(-(ld * ld) / MathF.Max(lineW * lineW, 1e-3f));
                     if (line < 0.002f) continue;
-                    float la = line * link.AlphaBase;
-                    AddPixel(dst, row + (px - sx0), link.R * la * drive, link.G * la * drive, link.B * la * drive, la * 0.55f * drive);
+                    float la = line * link.AlphaBase * edgeFade;
+                    AddPixel(dst, idx, link.R * la * drive, link.G * la * drive, link.B * la * drive, la * 0.55f * drive);
                 }
             }
         }
@@ -502,25 +511,23 @@ sealed class RimRaster
             int y0 = Math.Max(sy0, (int)MathF.Floor(star.Y - rad * 3f));
             int y1 = Math.Min(sy0 + height - 1, (int)MathF.Ceiling(star.Y + rad * 3f));
             float r2 = MathF.Max(rad * rad, 1e-3f);
-            bool anchored = star.Anchor > 0.01f;
+            float denom = MathF.Max(1f, rad * 2.1f);
             for (int py = y0; py <= y1; py++)
             {
                 int row = (py - sy0) * width;
                 for (int px = x0; px <= x1; px++)
                 {
+                    int idx = row + (px - sx0);
+                    float edgeFade = 1f - Smooth(1.20f * th, 1.55f * th, rIdx[idx] + 0.5f);
+                    if (edgeFade <= 0.001f) continue;
                     float dx = px + 0.5f - star.X, dy = py + 0.5f - star.Y;
                     float d2 = dx * dx + dy * dy;
-                    float core = MathF.Exp(-d2 / r2);
                     float halo = MathF.Exp(-d2 / (r2 * 4f));
-                    float sa = (core * 0.95f + halo * 0.32f) * star.Weight;
-                    if (anchored)
-                    {
-                        float gx = MathF.Exp(-MathF.Abs(dx) / MathF.Max(rad * 0.7f, 1f)) * MathF.Exp(-MathF.Abs(dy) / MathF.Max(rad * 6f, 1f));
-                        float gy = MathF.Exp(-MathF.Abs(dy) / MathF.Max(rad * 0.7f, 1f)) * MathF.Exp(-MathF.Abs(dx) / MathF.Max(rad * 6f, 1f));
-                        sa += (gx + gy) * 0.18f * star.Anchor * star.Weight;
-                    }
+                    float core = halo * halo * halo * halo;
+                    float glint = (1f - Smooth(0.91f, 1.08f, MathF.Sqrt(MathF.Abs(dx) / denom) + MathF.Sqrt(MathF.Abs(dy) / denom))) * (0.36f + 0.62f * star.Anchor);
+                    float sa = (core * 0.95f + halo * 0.32f + glint) * star.Weight * edgeFade;
                     if (sa < 0.002f) continue;
-                    AddPixel(dst, row + (px - sx0), star.R * sa * drive, star.G * sa * drive, star.B * sa * drive, sa * 0.82f * drive);
+                    AddPixel(dst, idx, star.R * sa * drive, star.G * sa * drive, star.B * sa * drive, sa * 0.82f * drive);
                 }
             }
         }
