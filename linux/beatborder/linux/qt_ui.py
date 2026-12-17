@@ -462,8 +462,10 @@ class SettingsWindow(QMainWindow):
             self.white_accents.setChecked(s.whiteCoverAccents)
             self.custom_row.setVisible(s.colorSource == ColorSource.CUSTOM)
             lumn = s.mode == AnimationMode.LUMN
-            neon = s.mode not in (AnimationMode.LUMN, AnimationMode.CONSTELLATION)
-            self.moving.setEnabled(neon)
+            constellation = s.mode == AnimationMode.CONSTELLATION
+            neon = not lumn and not constellation
+            self.moving.setEnabled(not lumn)
+            self.moving.setToolTip("Show a shooting star along the rim." if constellation else "Bright lights that travel around the rim.")
             self.eq.setEnabled(neon)
             self.width_row.label.setText("Thickness" if lumn else "Width")
             self._mode_note.setText(AnimationMode.subtitle(s.mode))

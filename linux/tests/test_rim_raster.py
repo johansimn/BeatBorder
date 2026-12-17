@@ -115,6 +115,28 @@ class RimRasterTests(unittest.TestCase):
         for (x, y, w, h, rgba) in all_strips:
             self.assertEqual(len(rgba), w * h * 4)
 
+    @unittest.skipUnless(rim_raster._np is not None, "numpy is not installed")
+    def test_constellation_numpy_matches_pure_python_and_streaks_toggle(self):
+        lut = LightEngine._ring_colors([hex_rgb(0x7F5AF0), hex_rgb(0x2CB1FF), hex_rgb(0xFF6AD5)])
+        f = frame_for(AnimationMode.CONSTELLATION, lut, pulse=0.5)
+        f.constellation = True
+        r = RimRaster(160, 100, 1.0, 16.0, AnimationMode.CONSTELLATION)
+        r.prepare(f)
+        accel = [r.render(i) for i in range(4)]
+        c_np = r._c_rim_np
+        r._c_rim_np = None
+        try:
+            pure = [r.render(i) for i in range(4)]
+        finally:
+            r._c_rim_np = c_np
+        self.assertEqual(accel, pure)
+        f_off = frame_for(AnimationMode.CONSTELLATION, lut, pulse=0.5)
+        f_off.constellation = True
+        f_off.streaks = 0.0
+        r.prepare(f_off)
+        no_shoot = r.render(0)
+        self.assertNotEqual(accel[0], no_shoot)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -97,7 +97,7 @@ are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, B
 Apple Music only once you actually play something in it.
 
 **Animation.** Music Sync pulses with the beat. With nothing playing for a few seconds it settles
-into a still glow and stops drawing until the music comes back. **Constellation** fills the rim with twinkling album-colored stars joined by fine constellation lines; the stars drift slowly, brighten in a wave around the edge, flare and multiply their links with each beat, and one shooting star circles the screen. It uses the same system-audio beat detection, skips the equalizer and moving lights, and leaves the middle of the screen clear. **Lumn** draws the soft ambient wash
+into a still glow and stops drawing until the music comes back. **Constellation** fills the rim with twinkling album-colored stars joined by fine constellation lines; the stars drift slowly, brighten in a wave around the edge, flare and multiply their links with each beat, and one shooting star circles the screen. It uses the same system-audio beat detection, skips the equalizer, lets Moving lights toggle the shooting star, and leaves the middle of the screen clear. **Lumn** draws the soft ambient wash
 described above: two album colors split 60/40 around the rim, a thin always-lit rim and a wide soft
 wash whose three broad lobes (plus a fine six-lobe ripple) travel around the screen, swelling wider
 and brighter with each beat. It skips the equalizer, comets and accents. Flow drifts the colors
@@ -174,7 +174,7 @@ A small, dismissible **Star BeatBorder on GitHub** link sits at the bottom of Se
   cut off at 1.42× reach. It is 1.5× the neon thickness, lights the full worst-case depth during beat
   swells, and uses a soft ~45 ms beat attack with beat-driven reach/brightness swell. It skips the
   equalizer, travelling lights and accents, so its CPU cost is lower than a full neon frame.
-- **Constellation drawing**: the same Metal shader uses mode 2. Each screen cell holds one deterministic star; stars drift on the music clock, twinkle, cross-flare when they are anchors, and link to close right/down neighbours when their hashes agree. A faint dark veil inside the rim keeps the stars readable on bright wallpapers. The beat adds a soft ~45 ms pulse to star size, brightness and link strength; a single shooting star travels around the perimeter on the same clock. It skips the equalizer and moving-light comets, and uses about the same strip layout as the neon modes.
+- **Constellation drawing**: the same Metal shader uses mode 2. Each screen cell holds one deterministic star; stars drift on the music clock, twinkle, cross-flare when they are anchors, and link to close right/down neighbours when their hashes agree. A faint dark veil inside the rim keeps the stars readable on bright wallpapers. The beat adds a soft ~45 ms pulse to star size, brightness and link strength; when Moving lights is on, a single shooting star travels around the perimeter on the same clock. It skips the equalizer, and uses about the same strip layout as the neon modes.
 
 ### Perceptual OKLab Album Color Matching
 

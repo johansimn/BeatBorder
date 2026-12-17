@@ -295,7 +295,7 @@ sealed class TrayApp : ApplicationContext
         more.DropDownItems.Add(displays);
         bool neon = s.Mode != AnimationMode.Lumn && s.Mode != AnimationMode.Constellation;
         var moving = Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights));
-        moving.Enabled = neon;
+        moving.Enabled = s.Mode != AnimationMode.Lumn;
         more.DropDownItems.Add(moving);
         var eqEdges = Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer));
         eqEdges.Enabled = neon;

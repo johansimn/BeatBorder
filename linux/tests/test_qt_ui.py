@@ -63,6 +63,12 @@ class QtFrontEndTests(unittest.TestCase):
         self.assertFalse(win.moving.isEnabled())
         self.assertFalse(win.eq.isEnabled())
         self.assertEqual(win.width_row.label.text(), "Thickness")
+        # Change mode to Constellation: moving lights enables (shooting star), equalizer stays disabled.
+        win.mode.setCurrentIndex(win.mode.findData(AnimationMode.CONSTELLATION))
+        self.app.processEvents()
+        self.assertTrue(win.moving.isEnabled())
+        self.assertFalse(win.eq.isEnabled())
+        self.assertEqual(win.width_row.label.text(), "Width")
         # Colors -> Custom shows the two gradient buttons; True Match + Album hides white accents.
         win.color_source.setCurrentIndex(win.color_source.findData(ColorSource.CUSTOM))
         self.app.processEvents()
