@@ -164,8 +164,8 @@ private struct SettingsView: View {
                 LabeledSlider(title: "Glow", value: model.binding(\.intensity), range: 0.2...1.5) { "\(Int(($0 / 1.5 * 100).rounded())) %" }
                 LabeledSlider(title: s.mode == .lumn ? "Thickness" : "Width", value: model.binding(\.thickness), range: 20...500) { "\(Int($0.rounded())) pt" }
                 Toggle("Moving lights", isOn: model.binding(\.movingLights))
-                    .disabled(s.mode == .lumn || s.mode == .constellation)
-                    .help(s.mode == .lumn || s.mode == .constellation ? "Used by the neon modes." : "Bright lights that travel around the rim.")
+                    .disabled(s.mode == .lumn)
+                    .help(s.mode == .constellation ? "Show a shooting star along the rim." : "Bright lights that travel around the rim.")
                 Toggle("Equalizer edges", isOn: model.binding(\.equalizer))
                     .disabled(s.mode == .lumn || s.mode == .constellation)
                     .help(s.mode == .lumn || s.mode == .constellation ? "Used by the neon modes." : "Bass at the bottom of the screen, highs at the top.")

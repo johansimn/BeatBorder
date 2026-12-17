@@ -98,8 +98,8 @@ static float2 hash2(uint2 v) {
 
 static float3 paletteAt(texture2d<float> lut, float t) {
     constexpr sampler ring(filter::linear, address::repeat, coord::normalized);
-    // Texel i holds the stop at i/256; sample at its centre.
-    return lut.sample(ring, float2(fract(t) + 0.5 / 256.0, 0.5)).rgb;
+    // Texel i holds the stop at i/256; wrap before sampling so t == 0 and t == 1 hit identical hardware coords.
+    return lut.sample(ring, float2(fract(fract(t) + 0.5 / 256.0), 0.5)).rgb;
 }
 
 /// Position around the rim as a fraction of the perimeter, clockwise from the top-left corner.
@@ -119,9 +119,8 @@ static float rimPosition(float2 px, float2 size, float blend) {
 /// A comet of light at `head` (fraction of the perimeter) moving forwards: bright head, long tail.
 static float streak(float pos, float head, float len) {
     float d = fract(pos - head + 0.5) - 0.5;   // signed distance along the rim, -0.5..0.5
-    float tail = exp(-max(-d, 0.0) / len);
-    float nose = exp(-max(d, 0.0) / (len * 0.22));
-    return tail * nose;
+    // Ease the tail to zero before the signed circular distance wraps.
+    return exp(-abs(d) / (d > 0.0 ? len * 0.22 : len)) * (1.0 - smoothstep(0.38, 0.50, abs(d)));
 }
 
 /// Distance from the lit boundary (positive inward), including the notch cut-out.
@@ -136,10 +135,11 @@ static float edgeDistance(float2 px, float2 size, float corner, float4 notch) {
     return d;
 }
 
-static float segmentDistance(float2 p, float2 a, float2 b) {
+static float segmentDistanceSquared(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
-    return length(pa - ba * h);
+    float2 v = pa - ba * h;
+    return dot(v, v);
 }
 
 fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffer(0)]],
@@ -173,10 +173,12 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
         return float4(0.0);   // the strips are sized to this reach
     }
 
+    float ph = fract(u.phase);
+    float tr = fract(u.travel);
     float pos = rimPosition(px, u.size, (lumn ? thr : th) * 0.6);
 
     // Base band: the palette ring around the rim, slowly rotating.
-    float3 col = paletteAt(lut, pos + u.phase);
+    float3 col = paletteAt(lut, pos + ph);
 
     int q = int(u.quality + 0.5);
 
@@ -192,7 +194,8 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
         float3 linkRGB = float3(0.0);
         float starA = 0.0;
         float linkA = 0.0;
-        int span = q >= 1 ? 1 : 0;
+        // Include both ends of connections crossing a cell boundary at every quality.
+        const int span = 1;
         float beat = 1.0 + 0.55 * u.pulse + 0.16 * u.level + 0.20 * u.drop;
         float lineW = max(1.0, u.thickness * 0.009);
         for (int j = -span; j <= span; j++) {
@@ -206,28 +209,39 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
                 float ds = edgeDistance(star, u.size, u.corner, u.notch);
                 if (ds < 0.0 || ds > reach * 1.35) { continue; }
                 float fade = 1.0 - smoothstep(reach * 0.55, reach * 1.35, ds);
-                float tw = 0.58 + 0.42 * sin(u.clock * (0.7 + 1.4 * h.x) + h.y * 6.2831853 + u.phase * 6.2831853);
+                float tw = 0.58 + 0.42 * sin(u.clock * (0.7 + 1.4 * h.x) + h.y * 6.2831853 + ph * 6.2831853);
                 tw = 0.42 + 0.58 * max(tw, 0.0);
-                float wave = 0.72 + 0.28 * sin(pos * 14.0 - u.clock * 0.9 + h.y * 6.2831853);
-                float3 col = paletteAt(lut, fract((star.x + star.y * 0.63) / (u.size.x + u.size.y) + u.phase));
+                float wave = 0.72 + 0.28 * sin(pos * 12.5663706 - u.clock * 0.9 + h.y * 6.2831853);
+                float3 col = paletteAt(lut, fract((star.x + star.y * 0.63) / (u.size.x + u.size.y) + ph));
                 float anchor = smoothstep(0.82, 0.98, h.x);
                 float3 hot = mix(col, float3(1.0), 0.52 + 0.30 * anchor);
-                float dist = length(px - star);
+                float dist2 = dot(px - star, px - star);
                 float radius = (1.0 + 2.4 * h.y) * (0.82 + 0.34 * tw) * (1.0 + 0.38 * u.pulse) * (1.0 + 1.6 * anchor);
-                float core = exp(-(dist * dist) / max(radius * radius, 1e-3));
-                float halo = exp(-(dist * dist) / max(radius * radius * 4.0, 1e-3));
+                float halo = exp(-dist2 / max(radius * radius * 4.0, 1e-3));
+                float core = halo * halo * halo * halo;
                 float sa = (core * 0.95 + halo * 0.32) * fade * tw * beat * wave;
-                if (anchor > 0.01) {
-                    float sx = exp(-abs(px.x - star.x) / max(radius * 0.7, 1.0)) * exp(-abs(px.y - star.y) / max(radius * 6.0, 1.0));
-                    float sy = exp(-abs(px.y - star.y) / max(radius * 0.7, 1.0)) * exp(-abs(px.x - star.x) / max(radius * 6.0, 1.0));
-                    sa += (sx + sy) * 0.18 * anchor * fade * tw * beat;
-                }
+                // Four cusps and a soft core, like the word markers in LyricScreen.
+                float2 axis = sqrt(abs(px - star) / max(1.0, radius * 2.1));
+                float glint = 1.0 - smoothstep(0.91, 1.08, axis.x + axis.y);
+                sa += glint * (0.36 + 0.62 * anchor) * fade * tw * beat;
                 starRGB += hot * sa;
                 starA += sa;
-                for (int k = 0; k < 2; k++) {
-                    float2 nid = cid + (k == 0 ? float2(1.0, 0.0) : float2(0.0, 1.0));
+                // Sparse diagonals break up the grid. Each edge has exactly one owner.
+                // Every link starts here and goes right or vertically. Its ends
+                // stay inside their own cells, so cull impossible pairs before
+                // computing neighbor motion, distance to the notch or line falloff.
+                if (h.y > 0.80 || px.x + 3.5 * lineW < cid.x * cell) { continue; }
+                int connections = q < 1 ? 1 : ((h.y < 0.38 && q >= 2) ? 3 : 2);
+                for (int k = 0; k < connections; k++) {
+                    int side = q < 1 ? (h.y < 0.5 ? 0 : 1) : k;
+                    float2 nid = cid + (side == 0 ? float2(1.0, 0.0) :
+                                        side == 1 ? float2(0.0, 1.0) :
+                                        float2(1.0, h.x < 0.65 ? 1.0 : -1.0));
+                    float2 margin = float2(3.5 * lineW);
+                    if (any(px + margin < min(star, nid * cell)) ||
+                        any(px - margin > max(star, (nid + 1.0) * cell))) { continue; }
                     float2 nh = hash2(uint2(int2(nid) + 1024));
-                    if (nh.x < 0.25 || h.y > 0.80) { continue; }
+                    if (nh.x < 0.30) { continue; }
                     float2 ndrift = float2(sin(u.clock * 0.07 + nh.y * 6.2831853),
                                            cos(u.clock * 0.06 + nh.x * 6.2831853)) * cell * 0.10;
                     float2 nstar = (nid + 0.16 + 0.68 * nh) * cell + ndrift;
@@ -236,27 +250,36 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
                     float2 delta = nstar - star;
                     float len = length(delta);
                     if (len > cell * 1.50) { continue; }
-                    float ld = segmentDistance(px, star, nstar);
-                    float line = exp(-(ld * ld) / max(lineW * lineW, 1e-3));
-                    float la = line * (1.0 - len / (cell * 1.50)) * fade * (0.28 + 0.26 * u.pulse + 0.10 * u.level);
+                    float ld2 = segmentDistanceSquared(px, star, nstar);
+                    float line = exp(-ld2 / max(lineW * lineW, 1e-3));
+                    float nearEnd = 1.0 - smoothstep(reach * 0.55, reach * 1.35, nds);
+                    float la = line * (1.0 - len / (cell * 1.50)) * min(fade, nearEnd) * (0.28 + 0.26 * u.pulse + 0.10 * u.level);
                     linkRGB += mix(col, float3(1.0), 0.35) * la;
                     linkA += la;
                 }
             }
         }
-        float rim = exp(-d / max(u.thickness * 0.075, 1.0));
-        float3 rimCol = paletteAt(lut, pos + u.phase);
-        float shoot = streak(pos, fract(u.travel), 0.052) * (0.30 + 0.70 * u.accent);
-        float3 shootCol = mix(paletteAt(lut, fract(u.travel + 0.12)), float3(1.0), 0.68);
-        float3 nebula = paletteAt(lut, pos + u.phase * 0.5) * (0.030 + 0.045 * u.pulse)
+        // Two opposing pools of light wrap continuously across the corners.
+        float arc = 0.5 + 0.5 * cos(12.5663706 * (pos - tr));
+        float band = max(1.25, min(5.0, u.thickness * 0.028));
+        float rim = exp(-d / band) * (0.18 + 0.82 * arc);
+        float3 rimCol = col;
+        float shoot = streak(pos, tr, 0.105) * (0.32 + 0.68 * u.accent)
+                      * u.streaks * exp(-d / (band * 2.4));
+        float3 shootCol = mix(paletteAt(lut, tr + 0.12), float3(1.0), 0.56);
+        float3 nebula = rimCol * (0.030 + 0.045 * u.pulse)
             * exp(-d / max(u.thickness * 0.62, 1.0));
         // A faint dark veil inside the band keeps the stars readable over bright wallpapers.
         float3 dark = float3(0.010, 0.012, 0.030);
-        float veilA = 0.36 * smoothstep(reach * 1.55, 0.0, d) * min(1.0, u.intensity);
+        float veilA = 0.20 * (1.0 - smoothstep(0.0, th * 1.55, d)) * min(1.0, u.intensity);
         float drive = u.intensity * (0.86 + 0.20 * u.level);
-        float3 rgb = nebula + starRGB + linkRGB + rimCol * rim * (0.16 + 0.10 * u.pulse) + shootCol * shoot * 0.85 + dark * veilA;
-        float a = clamp((starA * 0.82 + linkA * 0.55 + rim * (0.10 + 0.08 * u.pulse) + shoot * 0.80 + 0.012) * drive + veilA, 0.0, 1.0);
+        float3 rgb = nebula + starRGB + linkRGB + rimCol * rim * (0.92 + 0.25 * u.pulse) + shootCol * shoot * 0.85 + dark * veilA;
+        float a = clamp((starA * 0.82 + linkA * 0.55 + rim * (0.88 + 0.12 * u.pulse) + shoot * 0.80 + 0.012) * drive + veilA, 0.0, 1.0);
         rgb = clamp(rgb * drive, 0.0, a);
+        // Fade all layers to zero before the strip ends, including the shooting star.
+        float edgeFade = 1.0 - smoothstep(1.20 * th, 1.55 * th, d);
+        a *= edgeFade;
+        rgb *= edgeFade;
         if (u.linearOut > 0.5) {
             float linGain = toLinear(float3(a)).r;
             float boost = 1.0 + (min(u.edr, 2.2) - 1.0) * clamp(starA + shoot, 0.0, 1.0);
@@ -280,8 +303,9 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
         float x = d / thr;
         float cut = 1.0 - smoothstep(0.86, 1.42, x);
         float thin = exp(-d / (thr * 0.018));
-        float w3 = cos(6.2831853 * 3.0 * (pos + u.travel));
-        float w6 = cos(6.2831853 * 6.0 * (pos + 1.25 * u.travel) + 0.8);
+        float w3 = cos(6.2831853 * 3.0 * (pos + tr));
+        // The ripple must complete an integer number of cycles per lap.
+        float w6 = cos(6.2831853 * (6.0 * pos + 8.0 * tr) + 0.8);
         float lobe = clamp(0.5 + 0.40 * w3 + 0.15 * w6, 0.0, 1.0);
         float washW = 1.85 * pow(lobe, 1.35);
         float wash = exp(-max(d - thr * 0.056, 0.0) / (thr * 0.071));
@@ -313,7 +337,7 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
     float lights = 0.0;
     float3 lightCol = float3(0.0);
     for (int k = 0; k < count; k++) {
-        float head = fract(u.travel + float(k) / float(count));
+        float head = fract(tr + float(k) / float(count));
         float s = streak(pos, head, 0.11);
         lights += s;
         if (u.proportionalAlbumColor < 0.5) {
@@ -352,7 +376,7 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
     float bloom = q >= 1 ? exp(-d / (th * 0.7)) * (q == 2 ? 0.16 : 0.12) * (1.0 - smoothstep(0.85, 1.3, d / th)) : 0.0;
 
     // Low resting drive preserves rich color headroom so kicks, snares and drops hit unmistakably.
-    float beatWave = 1.0 + 0.28 * u.pulse * (0.55 + 0.45 * cos((pos - u.travel) * 4.0 * M_PI_F));
+    float beatWave = 1.0 + 0.28 * u.pulse * (0.55 + 0.45 * cos((pos - tr) * 4.0 * M_PI_F));
     float extra = 0.55 * lw + 1.45 * u.pulse + 0.35 * u.level + 0.85 * spark + 1.1 * u.drop;
     float drive = 0.28 + 1.85 * tanh(extra * 0.58);
     float g = ((tube * 1.05 * flow * beatWave + near_ * 0.78 * (0.78 + 0.22 * flow) * beatWave) * eqGain + haze * 0.30 + bloom) * u.intensity * drive;

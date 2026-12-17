@@ -12,6 +12,7 @@ do {
         print("shadercheck: missing glow_vertex / glow_fragment")
         exit(1)
     }
+    try renderCheck(device: device, library: library)
     print("shadercheck: OK (glow_vertex + glow_fragment compiled)")
 } catch {
     print("shadercheck: FAILED\n\(error)")
