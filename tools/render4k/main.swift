@@ -456,7 +456,7 @@ struct DesktopMenuBar: View {
             Spacer()
 
             HStack(spacing: 26) {
-                Text("Tue 16 Dec   9:41 PM")
+                Text("Wed 16 Dec   9:41 PM")
                 Image(systemName: "magnifyingglass")
                 Image(systemName: "wifi")
                 Image(systemName: "battery.100")
@@ -478,7 +478,7 @@ struct DesktopWidget: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("TUESDAY")
+                Text("WEDNESDAY")
                     .font(.system(size: 21, weight: .bold, design: .rounded))
                     .tracking(3.5)
                     .foregroundStyle(Color(red: 1.0, green: 0.46, blue: 0.50))
@@ -506,25 +506,42 @@ struct DesktopWidget: View {
     }
 }
 
+private let systemIconCache = NSCache<NSString, NSImage>()
+
+func systemAppIcon(_ path: String) -> NSImage? {
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    let key = path as NSString
+    if let cached = systemIconCache.object(forKey: key) { return cached }
+    let icon: NSImage
+    if (path.hasSuffix(".icns") || path.hasSuffix(".png")), let loaded = NSImage(contentsOfFile: path) {
+        icon = loaded
+    } else {
+        icon = NSWorkspace.shared.icon(forFile: path)
+    }
+    systemIconCache.setObject(icon, forKey: key)
+    return icon
+}
+
 struct DesktopDockItem {
     let symbol: String
     let colors: [Color]
     let label: String
     let running: Bool
     let calendarDay: String?
+    var appPath: String? = nil
 }
 
 struct DesktopDock: View {
     private let items: [DesktopDockItem] = [
-        DesktopDockItem(symbol: "face.smiling.inverse", colors: [Color(red: 0.24, green: 0.66, blue: 1.0), Color(red: 0.12, green: 0.42, blue: 0.96)], label: "Finder", running: true, calendarDay: nil),
-        DesktopDockItem(symbol: "music.note", colors: [Color(red: 1.0, green: 0.36, blue: 0.52), Color(red: 0.94, green: 0.16, blue: 0.36)], label: "Music", running: true, calendarDay: nil),
-        DesktopDockItem(symbol: "safari.fill", colors: [Color(red: 0.32, green: 0.74, blue: 1.0), Color(red: 0.10, green: 0.44, blue: 0.96)], label: "Safari", running: true, calendarDay: nil),
-        DesktopDockItem(symbol: "message.fill", colors: [Color(red: 0.30, green: 0.87, blue: 0.44), Color(red: 0.06, green: 0.68, blue: 0.28)], label: "Messages", running: false, calendarDay: nil),
-        DesktopDockItem(symbol: "envelope.fill", colors: [Color(red: 0.36, green: 0.68, blue: 1.0), Color(red: 0.12, green: 0.42, blue: 0.96)], label: "Mail", running: false, calendarDay: nil),
-        DesktopDockItem(symbol: "photo.fill", colors: [Color(red: 1.0, green: 0.80, blue: 0.34), Color(red: 0.98, green: 0.42, blue: 0.34)], label: "Photos", running: false, calendarDay: nil),
-        DesktopDockItem(symbol: "", colors: [Color.white, Color(red: 0.94, green: 0.94, blue: 0.96)], label: "Calendar", running: false, calendarDay: "16"),
-        DesktopDockItem(symbol: "note.text", colors: [Color(red: 1.0, green: 0.86, blue: 0.32), Color(red: 1.0, green: 0.74, blue: 0.12)], label: "Notes", running: false, calendarDay: nil),
-        DesktopDockItem(symbol: "slider.horizontal.3", colors: [Color(red: 0.62, green: 0.62, blue: 0.70), Color(red: 0.38, green: 0.38, blue: 0.46)], label: "Settings", running: false, calendarDay: nil),
+        DesktopDockItem(symbol: "face.smiling.inverse", colors: [Color(red: 0.24, green: 0.66, blue: 1.0), Color(red: 0.12, green: 0.42, blue: 0.96)], label: "Finder", running: true, calendarDay: nil, appPath: "/System/Library/CoreServices/Finder.app/Contents/Resources/Finder.icns"),
+        DesktopDockItem(symbol: "music.note", colors: [Color(red: 1.0, green: 0.36, blue: 0.52), Color(red: 0.94, green: 0.16, blue: 0.36)], label: "Music", running: true, calendarDay: nil, appPath: "/System/Applications/Music.app/Contents/Resources/AppIcon.icns"),
+        DesktopDockItem(symbol: "safari.fill", colors: [Color(red: 0.32, green: 0.74, blue: 1.0), Color(red: 0.10, green: 0.44, blue: 0.96)], label: "Safari", running: true, calendarDay: nil, appPath: "/Applications/Safari.app/Contents/Resources/AppIconUpdated.icns"),
+        DesktopDockItem(symbol: "message.fill", colors: [Color(red: 0.30, green: 0.87, blue: 0.44), Color(red: 0.06, green: 0.68, blue: 0.28)], label: "Messages", running: false, calendarDay: nil, appPath: "/System/Applications/Messages.app/Contents/Resources/AppIcon.icns"),
+        DesktopDockItem(symbol: "envelope.fill", colors: [Color(red: 0.36, green: 0.68, blue: 1.0), Color(red: 0.12, green: 0.42, blue: 0.96)], label: "Mail", running: false, calendarDay: nil, appPath: "/System/Applications/Mail.app/Contents/Resources/ApplicationIcon.icns"),
+        DesktopDockItem(symbol: "photo.fill", colors: [Color(red: 1.0, green: 0.80, blue: 0.34), Color(red: 0.98, green: 0.42, blue: 0.34)], label: "Photos", running: false, calendarDay: nil, appPath: "/System/Applications/Photos.app/Contents/Resources/AppIcon.icns"),
+        DesktopDockItem(symbol: "", colors: [Color.white, Color(red: 0.94, green: 0.94, blue: 0.96)], label: "Calendar", running: false, calendarDay: "16", appPath: "/System/Applications/Calendar.app/Contents/Resources/AppIcon.icns"),
+        DesktopDockItem(symbol: "note.text", colors: [Color(red: 1.0, green: 0.86, blue: 0.32), Color(red: 1.0, green: 0.74, blue: 0.12)], label: "Notes", running: false, calendarDay: nil, appPath: "/System/Applications/Notes.app/Contents/Resources/AppIcon.icns"),
+        DesktopDockItem(symbol: "slider.horizontal.3", colors: [Color(red: 0.62, green: 0.62, blue: 0.70), Color(red: 0.38, green: 0.38, blue: 0.46)], label: "Settings", running: false, calendarDay: nil, appPath: "/System/Applications/System Settings.app/Contents/Resources/Settings.icns"),
     ]
 
     var body: some View {
@@ -537,7 +554,7 @@ struct DesktopDock: View {
                 .frame(width: 2, height: 76)
                 .padding(.horizontal, 4)
                 .padding(.bottom, 6)
-            dockIcon(DesktopDockItem(symbol: "trash.fill", colors: [Color(red: 0.72, green: 0.75, blue: 0.82), Color(red: 0.46, green: 0.50, blue: 0.58)], label: "Trash", running: false, calendarDay: nil))
+            dockIcon(DesktopDockItem(symbol: "trash.fill", colors: [Color(red: 0.72, green: 0.75, blue: 0.82), Color(red: 0.46, green: 0.50, blue: 0.58)], label: "Trash", running: false, calendarDay: nil, appPath: "/System/Library/CoreServices/Dock.app/Contents/Resources/s-trashempty@2x.png"))
         }
         .padding(.horizontal, 22)
         .padding(.top, 16)
@@ -552,32 +569,40 @@ struct DesktopDock: View {
 
     func dockIcon(_ item: DesktopDockItem) -> some View {
         VStack(spacing: 5) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .fill(LinearGradient(colors: item.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            if let path = item.appPath, let icon = systemAppIcon(path) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
                     .frame(width: 82, height: 82)
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .fill(LinearGradient(colors: [.white.opacity(0.24), .clear], startPoint: .top, endPoint: .center))
-                    .frame(width: 82, height: 82)
-                if let day = item.calendarDay {
-                    VStack(spacing: 0) {
-                        Text("DEC").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 82, height: 22)
-                            .background(Color(red: 0.96, green: 0.24, blue: 0.22))
-                        Text(day).font(.system(size: 38, weight: .bold)).foregroundStyle(.black.opacity(0.86))
-                            .frame(width: 82, height: 56)
+                    .shadow(color: .black.opacity(0.30), radius: 8, y: 4)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .fill(LinearGradient(colors: item.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 82, height: 82)
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .fill(LinearGradient(colors: [.white.opacity(0.24), .clear], startPoint: .top, endPoint: .center))
+                        .frame(width: 82, height: 82)
+                    if let day = item.calendarDay {
+                        VStack(spacing: 0) {
+                            Text("DEC").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                                .frame(width: 82, height: 22)
+                                .background(Color(red: 0.96, green: 0.24, blue: 0.22))
+                            Text(day).font(.system(size: 38, weight: .bold)).foregroundStyle(.black.opacity(0.86))
+                                .frame(width: 82, height: 56)
+                        }
+                        .frame(width: 82, height: 82)
+                        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                        .offset(y: 1)
+                    } else {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 38, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.95))
                     }
-                    .frame(width: 82, height: 82)
-                    .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-                    .offset(y: 1)
-                } else {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 38, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
                 }
+                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(.white.opacity(0.20), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
             }
-            .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(.white.opacity(0.20), lineWidth: 1))
-            .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
             Circle()
                 .fill(.white.opacity(item.running ? 0.86 : 0))
                 .frame(width: 6, height: 6)
@@ -588,15 +613,15 @@ struct DesktopDock: View {
 struct MusicAppWindow: View {
     let backdrop: DesktopBackdrop
     private let accent = Color(red: 0.98, green: 0.36, blue: 0.56)
-    private let tracks: [(String, String, String, Bool)] = [
-        ("1", "Electric Blueprint", "3:52", false),
-        ("2", "Neon Harbour", "4:08", false),
-        ("3", "Afterglow", "3:48", true),
-        ("4", "Midnight Signals", "4:21", false),
-        ("5", "Paper Satellites", "3:35", false),
-        ("6", "Parallel Lines", "4:12", false),
-        ("7", "Slow Orbit", "5:02", false),
-        ("8", "Home Before Dawn", "4:46", false),
+    private let trackList: [(String, String, String)] = [
+        ("1", "Electric Blueprint", "3:52"),
+        ("2", "Neon Harbour", "4:08"),
+        ("3", "Afterglow", "3:48"),
+        ("4", "Midnight Signals", "4:21"),
+        ("5", "Paper Satellites", "3:35"),
+        ("6", "Parallel Lines", "4:12"),
+        ("7", "Slow Orbit", "5:02"),
+        ("8", "Home Before Dawn", "4:46"),
     ]
 
     var body: some View {
@@ -617,33 +642,34 @@ struct MusicAppWindow: View {
     }
 
     private var titleBar: some View {
-        ZStack {
-            HStack(spacing: 20) {
-                HStack(spacing: 16) {
-                    Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 20, height: 20)
-                    Circle().fill(Color(red: 0.99, green: 0.74, blue: 0.18)).frame(width: 20, height: 20)
-                    Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.25)).frame(width: 20, height: 20)
-                }
-                Spacer()
-                HStack(spacing: 16) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .medium))
-                        Text("Search").font(.system(size: 21, weight: .medium))
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(.white.opacity(0.48))
-                    .padding(.horizontal, 16)
-                    .frame(width: 250, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.07)))
-                    Image(systemName: "person.crop.circle").font(.system(size: 26, weight: .regular)).foregroundStyle(.white.opacity(0.62))
-                    Image(systemName: "line.3.horizontal").font(.system(size: 23, weight: .medium)).foregroundStyle(.white.opacity(0.62))
-                }
+        HStack(spacing: 20) {
+            HStack(spacing: 16) {
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 20, height: 20)
+                Circle().fill(Color(red: 0.99, green: 0.74, blue: 0.18)).frame(width: 20, height: 20)
+                Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.25)).frame(width: 20, height: 20)
             }
-            .padding(.horizontal, 26)
-            Text("\(backdrop.album) — \(backdrop.artist)")
-                .font(.system(size: 23, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.78))
+            HStack(spacing: 18) {
+                Image(systemName: "sidebar.left").font(.system(size: 22, weight: .medium))
+                Image(systemName: "chevron.left").font(.system(size: 22, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white.opacity(0.26))
+            }
+            .foregroundStyle(.white.opacity(0.62))
+            Spacer()
+            HStack(spacing: 16) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .medium))
+                    Text("Search").font(.system(size: 21, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.white.opacity(0.48))
+                .padding(.horizontal, 16)
+                .frame(width: 250, height: 40)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.07)))
+                Image(systemName: "person.crop.circle").font(.system(size: 26, weight: .regular)).foregroundStyle(.white.opacity(0.62))
+                Image(systemName: "line.3.horizontal").font(.system(size: 23, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+            }
         }
+        .padding(.horizontal, 26)
         .frame(height: 68)
         .background(Color.white.opacity(0.025))
     }
@@ -680,11 +706,18 @@ struct MusicAppWindow: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 1.0, green: 0.38, blue: 0.58), Color(red: 0.93, green: 0.14, blue: 0.36)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                if let icon = systemAppIcon("/System/Applications/Music.app/Contents/Resources/AppIcon.icns") {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
                         .frame(width: 42, height: 42)
-                    Image(systemName: "music.note").font(.system(size: 23, weight: .bold)).foregroundStyle(.white)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 1.0, green: 0.38, blue: 0.58), Color(red: 0.93, green: 0.14, blue: 0.36)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "music.note").font(.system(size: 23, weight: .bold)).foregroundStyle(.white)
+                    }
                 }
                 Text("Apple Music")
                     .font(.system(size: 29, weight: .bold))
@@ -695,7 +728,7 @@ struct MusicAppWindow: View {
             .padding(.top, 24)
             .padding(.bottom, 18)
 
-            sideRow("play.circle.fill", "Listen Now")
+            sideRow("house.fill", "Home")
             sideRow("square.grid.2x2.fill", "Browse")
             sideRow("dot.radiowaves.left.and.right", "Radio")
 
@@ -707,7 +740,7 @@ struct MusicAppWindow: View {
             sideRow("guitars.fill", "Genres")
 
             sideHeading("Playlists")
-            sideRow("heart.fill", "Favourite Songs")
+            sideRow("heart.fill", "Favorite Songs")
             sideRow("moon.stars.fill", "Late Night Drive")
             sideRow("sparkles", "Electric Blueprint")
             Spacer(minLength: 0)
@@ -774,8 +807,8 @@ struct MusicAppWindow: View {
             .frame(height: 44)
 
             VStack(spacing: 0) {
-                ForEach(tracks.indices, id: \.self) { i in
-                    trackRow(tracks[i])
+                ForEach(trackList.indices, id: \.self) { i in
+                    trackRow(trackList[i])
                 }
             }
             .padding(.horizontal, 26)
@@ -786,8 +819,8 @@ struct MusicAppWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func trackRow(_ track: (String, String, String, Bool)) -> some View {
-        let active = track.3
+    private func trackRow(_ track: (String, String, String)) -> some View {
+        let active = track.1 == backdrop.title
         return HStack(spacing: 0) {
             Group {
                 if active {
@@ -1315,8 +1348,8 @@ func neonEqualizer() -> RimStyle {
              eqAmount: 1.0, streaks: 0.55, pulseDepth: 0.55, phaseSpeed: 0.045, travelSpeed: 0.045, dropStrength: 0.1)
 }
 
-func lumnStyle() -> RimStyle {
-    RimStyle(mode: .lumn, lumnPrimary: 0x7F5AF0, lumnSecondary: 0x22D3EE,
+func lumnStyle(primary: UInt32 = 0x7F5AF0, secondary: UInt32 = 0x22D3EE) -> RimStyle {
+    RimStyle(mode: .lumn, lumnPrimary: primary, lumnSecondary: secondary,
              eqAmount: 0, streaks: 0, pulseDepth: 0.90, intensity: 1.06, phaseSpeed: 0.04, travelSpeed: 0.40, dropStrength: 0.15)
 }
 
@@ -1343,7 +1376,7 @@ let beatPeakT = beatPeriod * 10.0
     try writeJPEG(hero, to: "\(outDir)/beatborder-hero-4k.jpg")
     print("wrote beatborder-hero-4k.png and .jpg")
 
-    let constellationBackdrop = DesktopBackdrop(title: "Constellation", artist: "Kairo & The Synths", album: "Electric Blueprint",
+    let constellationBackdrop = DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                              badgeTitle: "Constellation · 120 FPS",
                                              badgeDetail: "Linked stars twinkle, flare and pulse around the rim",
                                              fpsLabel: "4K · 120 FPS")
@@ -1354,15 +1387,15 @@ let beatPeakT = beatPeriod * 10.0
     try writePNG(constellation, to: "\(outDir)/beatborder-constellation-4k.png")
     print("wrote beatborder-constellation-4k.png")
 
-    let lumnBackdrop = DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
+    let lumnBackdrop = DesktopBackdrop(title: "Neon Harbour", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                     badgeTitle: "Lumn · 60/40 OKLab Wash",
                                     badgeDetail: "Wide ambient wash that swells with each beat")
-    guard let lumn = stillImage(compositor: comp, backdrop: lumnBackdrop, style: lumnStyle(), at: beatPeakT) else { return }
+    guard let lumn = stillImage(compositor: comp, backdrop: lumnBackdrop, style: lumnStyle(primary: 0xFF5C8A, secondary: 0xFFB454), at: beatPeakT - 0.18) else { return }
     try writePNG(lumn, to: "\(outDir)/beatborder-lumn-4k.png")
     try writeJPEG(lumn, to: "\(outDir)/beatborder-lumn-4k.jpg")
     print("wrote beatborder-lumn-4k.png and .jpg")
 
-    let eqBackdrop = DesktopBackdrop(title: "Equalizer Edges", artist: "Kairo & The Synths", album: "Electric Blueprint",
+    let eqBackdrop = DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                   badgeTitle: "Equalizer Edges · 24-Band Rim",
                                   badgeDetail: "Bass at the bottom · mids on the sides · highs around the notch",
                                   showEQ: true)
@@ -1373,16 +1406,16 @@ let beatPeakT = beatPeriod * 10.0
 
     let modeDefs: [(String, String, DesktopBackdrop, RimStyle)] = [
         ("Music Sync", "Beat punches, comets and drop bursts",
-         DesktopBackdrop(title: "Music Sync", artist: "Kairo & The Synths", album: "Electric Blueprint",
+         DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                       badgeTitle: "Music Sync", badgeDetail: "Beat punches, comets and drop bursts"), neonMusicSync()),
         ("Flow", "Colors and comets drift around the screen",
-         DesktopBackdrop(title: "Flow", artist: "Kairo & The Synths", album: "Electric Blueprint",
+         DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                       badgeTitle: "Flow", badgeDetail: "Colors and comets drift around the screen"), neonFlow()),
         ("Calm", "Slow, gentle breathing ambient light",
-         DesktopBackdrop(title: "Calm", artist: "Kairo & The Synths", album: "Electric Blueprint",
+         DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                       badgeTitle: "Calm", badgeDetail: "Slow, gentle breathing ambient light"), neonCalm()),
         ("Equalizer Edges", "Bass at the bottom · mids on the sides · highs around the notch",
-         DesktopBackdrop(title: "Equalizer Edges", artist: "Kairo & The Synths", album: "Electric Blueprint",
+         DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                       badgeTitle: "Equalizer Edges", badgeDetail: "Bass bottom · mids sides · highs around the notch", showEQ: true), neonEqualizer()),
     ]
     var images: [CGImage] = []
@@ -1458,16 +1491,16 @@ func sections(for video: String) -> [VideoSection] {
     case "modes":
         return [
             VideoSection(duration: 3.2, style: neonMusicSync(),
-                         backdrop: DesktopBackdrop(title: "Music Sync", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                         backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                                 badgeTitle: "Music Sync", badgeDetail: "Beat punches, comets and drop bursts")),
             VideoSection(duration: 3.2, style: neonFlow(),
-                         backdrop: DesktopBackdrop(title: "Flow", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                         backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                                 badgeTitle: "Flow", badgeDetail: "Colors and comets drift around the screen")),
             VideoSection(duration: 3.2, style: neonCalm(),
-                         backdrop: DesktopBackdrop(title: "Calm", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                         backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                                 badgeTitle: "Calm", badgeDetail: "Slow, gentle breathing ambient light")),
             VideoSection(duration: 3.2, style: neonEqualizer(),
-                         backdrop: DesktopBackdrop(title: "Equalizer Edges", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                         backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                                 badgeTitle: "Equalizer Edges", badgeDetail: "Bass bottom · mids sides · highs around the notch", showEQ: true)),
         ]
     case "constellation":
@@ -1475,7 +1508,7 @@ func sections(for video: String) -> [VideoSection] {
                              eqAmount: 0, streaks: 0, pulseDepth: 0.75, intensity: 1.0, phaseSpeed: 0.035, travelSpeed: 0.075, dropStrength: 0.2)
         style.paletteB = nil
         return [VideoSection(duration: 8.0, style: style,
-                             backdrop: DesktopBackdrop(title: "Constellation", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                             backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                                     badgeTitle: "Constellation · 120 FPS",
                                                     badgeDetail: "Linked stars twinkle, flare and pulse around the rim",
                                                     fpsLabel: "4K · 120 FPS"))]
