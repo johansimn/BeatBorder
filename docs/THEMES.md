@@ -9,7 +9,7 @@ BeatBorder can export and import a look as a small JSON file. Share the file, ed
 3. Pick a `.beatborder.json` file. The settings apply immediately.
 4. To share your current look, click **Export Theme…** and save the file.
 
-Themes carry colors, animation mode, width, glow, quality and beat feel. They do **not** carry permissions, display selection, HDR, hiding from capture, login items or other per-Mac settings.
+Themes carry colors, animation mode, width, glow, quality, frame rate, resolution and beat feel. They do **not** carry permissions, display selection, HDR, hiding from capture, login items or other per-Mac settings.
 
 ## Example
 
@@ -26,6 +26,8 @@ Start with [`themes/constellation-ice.beatborder.json`](themes/constellation-ice
   "thickness": 120,
   "sensitivity": 0.7,
   "quality": "extreme",
+  "frameRateLimit": "infinite",
+  "resolution": "native",
   "equalizer": false,
   "movingLights": false,
   "reduceFlashing": false,
@@ -51,6 +53,8 @@ Start with [`themes/constellation-ice.beatborder.json`](themes/constellation-ice
 | `sensitivity` | `0`–`1` | Beat punch; `0` means no beat flashes. |
 | `syncOffset` | `-100`–`300` | Fine beat timing in milliseconds. |
 | `quality` | `low`, `normal`, `extreme` | Rendering and analysis quality. |
+| `frameRateLimit` | `30`, `60`, `75`, `90`, `100`, `120`, `144`, `165`, `180`, `240`, `360`, `480`, `infinite` | Optional frame-rate cap. `infinite` uses the display's full refresh rate. |
+| `resolution` | `native`, `360p`, `480p`, `720p`, `1080p`, `2k`, `4k`, `5k`, `6k`, `8k` | Optional render resolution cap. `native` uses the full display resolution. |
 | `equalizer` | boolean | Neon modes only. |
 | `movingLights` | boolean | Neon modes only. |
 | `reduceFlashing` | boolean | Gentler light changes. |

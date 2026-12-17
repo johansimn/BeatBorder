@@ -12,8 +12,12 @@ draws the same Lumn and neon rim lighting as the Mac and Windows versions.
 ## Features
 
 - **Animation modes:** Music Sync (beat-synced neon rim with equalizer edges, moving lights,
-  accents and kick drops), **Lumn** (wide, soft two-color 60/40 album wash that swells with the
-  beat), Flow, Calm and Still.
+  accents and kick drops), **Constellation** (twinkling album-colored stars and links with a
+  shooting star), **Lumn** (wide, soft two-color 60/40 album wash that swells with the beat),
+  Flow, Calm and Still.
+- **Themes and updates:** JSON theme import/export with colors, modes, width, glow, quality,
+  frame rate and resolution. The GitHub updater checks `main` from a git checkout; release builds
+  open the release page for the new version.
 - **Colors:** True Match, Vibrant and **True Whites & Blacks** OKLab album palettes shaped with
   the same rules as the Mac and Windows apps (true white and true black are kept exact in the last
   mode). Includes the **Use accent colors on white covers** option for True Match, Custom gradient,
@@ -22,9 +26,11 @@ draws the same Lumn and neon rim lighting as the Mac and Windows versions.
   WCAG 2.3.1 flash limiting (at most three flashes per second), Reduce Flashing, Beat Punch
   (0 disables flashes) and Beat Timing from -100 to +300 ms with 5 ms Earlier/Later steps.
 - **Quality:** Battery Saver (half resolution, 30 fps, hop 512), Balanced (full resolution,
-  60 fps target, hop 256) and Maximum (120 fps target where available, hop 128). The CPU raster
-  uses numpy when installed; very large HiDPI screens can render below the target rate. The
-  engine still animates from display time, so motion stays smooth at the achieved rate.
+  60 fps target, hop 256) and Maximum (120 fps target where available, hop 128). Performance
+  settings add frame-rate presets from 30 fps to 480 fps plus Infinite and resolution presets
+  from 360p to 8K plus Display (Native); fresh defaults are Maximum, Infinite and Native. The
+  CPU raster uses numpy when installed; very large HiDPI screens can render below the target
+  rate. The engine still animates from display time, so motion stays smooth at the achieved rate.
 - **Media:** MPRIS track title, artist, album, playing state, position, duration, album art and
   play/pause/previous/next controls through `playerctl`.
 - **Windows/UI:** System tray icon with the full BeatBorder menu (same labels, checks, swatches
