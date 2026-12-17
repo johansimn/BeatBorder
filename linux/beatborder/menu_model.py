@@ -14,8 +14,10 @@ from .settings import (
     ColorSource,
     ColorStyle,
     DisplayScope,
+    FrameRateLimit,
     MusicSource,
     Quality,
+    RenderResolution,
     SettingsData,
 )
 
@@ -123,6 +125,15 @@ def build_menu(s: SettingsData, *, track_title: str = "", track_artist: str = ""
         _item(Quality.title(q), "settings.set", ("quality", q), checked=s.quality == q)
         for q in Quality.ALL
     ]))
+    more.append(_item("Frame Rate", "submenu", children=[
+        _item(FrameRateLimit.title(fps), "settings.set", ("frameRateLimit", fps),
+              checked=s.frameRateLimit == fps)
+        for fps in FrameRateLimit.ALL
+    ]))
+    more.append(_item("Resolution", "submenu", children=[
+        _item(RenderResolution.title(r), "settings.set", ("resolution", r), checked=s.resolution == r)
+        for r in RenderResolution.ALL
+    ]))
     more.append(_item("Music Source", "submenu", children=[
         _item(MusicSource.title(m), "settings.set", ("musicSource", m), checked=s.musicSource == m)
         for m in MusicSource.ALL
@@ -131,13 +142,22 @@ def build_menu(s: SettingsData, *, track_title: str = "", track_artist: str = ""
         _item(DisplayScope.title(d), "settings.set", ("displays", d), checked=s.displays == d)
         for d in DisplayScope.ALL
     ]))
+    neon = s.mode not in (AnimationMode.LUMN, AnimationMode.CONSTELLATION)
     more.append(_item("Moving Lights", "settings.toggle", "movingLights",
-                      checked=s.movingLights, enabled=s.mode != AnimationMode.LUMN))
+                      checked=s.movingLights, enabled=neon))
     more.append(_item("Equalizer Edges", "settings.toggle", "equalizer",
-                      checked=s.equalizer, enabled=s.mode != AnimationMode.LUMN))
+                      checked=s.equalizer, enabled=neon))
     more.append(_item("Reduce Flashing", "settings.toggle", "reduceFlashing", checked=s.reduceFlashing))
     more.append(_item("Hide from Screenshots", "settings.toggle", "hideFromCapture",
                       checked=s.hideFromCapture))
+    more.append(MenuEntry(separator=True))
+    more.append(_item("Mini Player", "settings.toggle", "miniPlayer", checked=s.miniPlayer))
+    more.append(_item("Check for Updates Automatically", "settings.toggle", "autoCheckUpdates",
+                      checked=s.autoCheckUpdates))
+    more.append(_item("Theme", "submenu", children=[
+        _item("Export Theme\u2026", "theme.export"),
+        _item("Import Theme\u2026", "theme.import"),
+    ]))
     more.append(MenuEntry(separator=True))
     more.append(_item("Start with Linux", "autostart.toggle", checked=start_with_login))
     more.append(_item("Open Log Folder", "open.logFolder"))
@@ -145,13 +165,14 @@ def build_menu(s: SettingsData, *, track_title: str = "", track_artist: str = ""
 
     entries.append(MenuEntry(separator=True))
     if not AnimationMode.needs_beat(s.mode):
-        status_text = "Beat Sync: off (choose Music Sync or Lumn)"
+        status_text = "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
     elif not s.enabled:
         status_text = "Beat Sync: off"
     else:
         status_text = status or "Beat Sync: waiting for music"
     entries.append(_item(status_text, "", enabled=False))
     entries.append(MenuEntry(separator=True))
+    entries.append(_item("Check for Updates\u2026", "updates.check"))
     entries.append(_item("Settings\u2026", "window.settings"))
     entries.append(_item("Quit BeatBorder", "app.quit"))
     return entries

@@ -86,14 +86,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 720),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.title = "BeatBorder Settings"
             w.isReleasedWhenClosed = false
             w.delegate = self
             let host = NSHostingView(rootView: SettingsView(model: model))
             w.contentView = host
-            w.setContentSize(NSSize(width: 480, height: 640))
+            w.setContentSize(NSSize(width: 480, height: 720))
             w.center()
             w.setFrameAutosaveName("BeatBorderSettings")
             window = w
@@ -114,6 +114,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 private struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @AppStorage("hideStarPrompt") private var hideStarPrompt = false
+    @AppStorage("autoCheckUpdates") private var autoCheckUpdates = true
 
     var body: some View {
         let s = Settings.shared
@@ -168,14 +169,25 @@ private struct SettingsView: View {
                 Toggle("Equalizer edges", isOn: model.binding(\.equalizer))
                     .disabled(s.mode == .lumn || s.mode == .constellation)
                     .help(s.mode == .lumn || s.mode == .constellation ? "Used by the neon modes." : "Bass at the bottom of the screen, highs at the top.")
+            }
+
+            Section("Performance") {
                 Picker("Quality", selection: model.binding(\.quality)) {
                     ForEach(Quality.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 Text(qualityNote(s.quality)).font(.caption).foregroundStyle(.secondary)
+                Picker("Frame rate", selection: model.binding(\.frameRateLimit)) {
+                    ForEach(FrameRateLimit.allCases) { r in Text(r.title).tag(r) }
+                }
+                Text(frameRateNote(s.frameRateLimit)).font(.caption).foregroundStyle(.secondary)
+                Picker("Resolution", selection: model.binding(\.resolution)) {
+                    ForEach(RenderResolution.allCases) { r in Text(r.title).tag(r) }
+                }
+                Text(resolutionNote(s.resolution)).font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Theme") {
-                Text("Save your look as a small JSON file, or import one someone shared. Themes carry colors, animation, width, glow, quality and beat feel; permissions and displays stay on this Mac.")
+                Text("Save your look as a small JSON file, or import one someone shared. Themes carry colors, animation, width, glow, quality, frame rate, resolution and beat feel; permissions and displays stay on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Export Theme…") { ThemeIO.export(BeatBorderTheme(settings: s)) }
@@ -224,6 +236,16 @@ private struct SettingsView: View {
                               : "No HDR-capable display connected.")
                 Toggle("Hide glow in screen recordings", isOn: model.binding(\.hideFromCapture))
                     .help("Best effort: some recording apps capture every window regardless.")
+            }
+
+            Section("Updates") {
+                Toggle("Check for updates automatically", isOn: $autoCheckUpdates)
+                HStack {
+                    Text("BeatBorder checks GitHub for a newer release once a day.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check for Updates…") { Updater.shared.checkForUpdates(manual: true) }
+                }
             }
 
             Section {
@@ -293,9 +315,24 @@ private struct SettingsView: View {
 
     private func qualityNote(_ q: Quality) -> String {
         switch q {
-        case .low: return "Half resolution, 30 fps with music. Easiest on the battery."
-        case .normal: return "Full Retina resolution, 60 fps with music."
-        case .extreme: return "16-bit color, 120 fps with music on ProMotion displays, fastest beat detection."
+        case .low: return "Lower shader detail and half-resolution Native rendering. Easiest on the battery."
+        case .normal: return "Standard shader detail and beat analysis."
+        case .extreme: return "16-bit Display P3 color, highest shader detail and fastest beat analysis."
+        }
+    }
+
+    private func frameRateNote(_ r: FrameRateLimit) -> String {
+        switch r {
+        case .infinite: return "No software cap. Runs at your display's maximum refresh rate while the light moves; slow rest states stay low. Low Power Mode and thermal limits still apply."
+        default: return "Caps the light at \(r.rawValue) fps while music plays, limited by your display. Low Power Mode and thermal limits still apply."
+        }
+    }
+
+    private func resolutionNote(_ r: RenderResolution) -> String {
+        switch r {
+        case .native: return "Matches your display's Retina backing resolution."
+        case .k4, .k5, .k6, .k8: return "Renders the glow at \(r.title) and supersamples on smaller displays when needed. Uses more GPU memory."
+        default: return "Renders the glow at \(r.title) and scales the long edge to it."
         }
     }
 

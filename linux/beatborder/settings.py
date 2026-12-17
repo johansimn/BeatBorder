@@ -25,14 +25,16 @@ from .color import RGB, encode_color, hex_rgb, parse_hex
 
 class AnimationMode:
     MUSIC_SYNC = "musicSync"
+    CONSTELLATION = "constellation"
     LUMN = "lumn"
     FLOW = "flow"
     IDLE = "idle"       # shown as "Calm"
     STILL = "still"
-    ALL = (MUSIC_SYNC, LUMN, FLOW, IDLE, STILL)
+    ALL = (MUSIC_SYNC, CONSTELLATION, LUMN, FLOW, IDLE, STILL)
 
     TITLES = {
         MUSIC_SYNC: "Music Sync",
+        CONSTELLATION: "Constellation",
         LUMN: "Lumn",
         FLOW: "Flow",
         IDLE: "Calm",
@@ -40,13 +42,14 @@ class AnimationMode:
     }
     SUBTITLES = {
         MUSIC_SYNC: "Pulses with the beat of what's playing",
+        CONSTELLATION: "Stars link and twinkle around the rim with the beat",
         LUMN: "Wide, soft album-color wash that swells to the beat",
         FLOW: "Colors drift around the screen",
         IDLE: "Slow, gentle breathing",
         STILL: "A steady glow",
     }
-    TRAVEL_SPEED = {MUSIC_SYNC: 0.045, LUMN: 0.40, FLOW: 0.07, IDLE: 0.02, STILL: 0.0}
-    FLOW_SPEED = {MUSIC_SYNC: 0.035, LUMN: 0.47, FLOW: 0.06, IDLE: 0.012, STILL: 0.0}
+    TRAVEL_SPEED = {MUSIC_SYNC: 0.045, CONSTELLATION: 0.075, LUMN: 0.40, FLOW: 0.07, IDLE: 0.02, STILL: 0.0}
+    FLOW_SPEED = {MUSIC_SYNC: 0.035, CONSTELLATION: 0.018, LUMN: 0.47, FLOW: 0.06, IDLE: 0.012, STILL: 0.0}
 
     @classmethod
     def title(cls, mode: str) -> str:
@@ -58,7 +61,7 @@ class AnimationMode:
 
     @classmethod
     def needs_beat(cls, mode: str) -> bool:
-        return mode in (cls.MUSIC_SYNC, cls.LUMN)
+        return mode in (cls.MUSIC_SYNC, cls.CONSTELLATION, cls.LUMN)
 
     @classmethod
     def travel_speed(cls, mode: str) -> float:
@@ -164,6 +167,149 @@ class Quality:
     def level(cls, quality: str) -> int:
         return cls.LEVELS.get(quality, 1)
 
+    @classmethod
+    def render_scale(cls, quality: str, backing: float) -> float:
+        """Pixels per point for Native resolution; Low renders at half resolution on Retina."""
+        return 1.0 if quality == cls.LOW else max(float(backing), 1.0)
+
+
+class FrameRateLimit:
+    """Frame-rate cap while music drives the light; ``infinite`` leaves it to the display."""
+
+    INFINITE = "infinite"
+    ALL = ("30", "60", "75", "90", "100", "120", "144", "165", "180", "240", "360", "480", INFINITE)
+    TITLES = {key: ("Infinite" if key == "infinite" else "%s fps" % key) for key in ALL}
+
+    @classmethod
+    def title(cls, limit: str) -> str:
+        return cls.TITLES.get(limit, cls.TITLES[cls.INFINITE])
+
+    @classmethod
+    def fps(cls, limit: str) -> Optional[float]:
+        """Fixed cap in frames per second, or None for no software cap."""
+        return None if limit == cls.INFINITE else float(limit)
+
+    @classmethod
+    def try_parse(cls, value) -> Optional[str]:
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, (int, float)):
+            text = str(int(value)) if float(value).is_integer() else str(value)
+        elif isinstance(value, str):
+            text = value.strip().lower()
+        else:
+            return None
+        if not text:
+            return None
+        if text.startswith("fps"):
+            text = text[3:]
+        if text in ("infinite", "inf", "uncapped", "max"):
+            return cls.INFINITE
+        if text in cls.ALL:
+            return text
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+        if number.is_integer() and str(int(number)) in cls.ALL:
+            return str(int(number))
+        return None
+
+    @classmethod
+    def normalize(cls, value) -> str:
+        return cls.try_parse(value) or cls.INFINITE
+
+
+class RenderResolution:
+    """Resolution of the glow textures. ``native`` matches the display's backing resolution."""
+
+    NATIVE = "native"
+    P360 = "360p"
+    P480 = "480p"
+    P720 = "720p"
+    P1080 = "1080p"
+    K2 = "2k"
+    K4 = "4k"
+    K5 = "5k"
+    K6 = "6k"
+    K8 = "8k"
+    ALL = (NATIVE, P360, P480, P720, P1080, K2, K4, K5, K6, K8)
+    TITLES = {
+        NATIVE: "Display (Native)",
+        P360: "360p",
+        P480: "480p",
+        P720: "720p",
+        P1080: "1080p",
+        K2: "2K",
+        K4: "4K",
+        K5: "5K",
+        K6: "6K",
+        K8: "8K",
+    }
+    PIXEL_SIZES = {
+        P360: (640, 360),
+        P480: (854, 480),
+        P720: (1280, 720),
+        P1080: (1920, 1080),
+        K2: (2560, 1440),
+        K4: (3840, 2160),
+        K5: (5120, 2880),
+        K6: (6016, 3384),
+        K8: (7680, 4320),
+    }
+
+    @classmethod
+    def title(cls, resolution: str) -> str:
+        return cls.TITLES.get(resolution, cls.TITLES[cls.NATIVE])
+
+    @classmethod
+    def target_long_edge(cls, resolution: str) -> Optional[int]:
+        size = cls.PIXEL_SIZES.get(resolution)
+        return max(size) if size is not None else None
+
+    @classmethod
+    def render_scale(cls, resolution: str, logical_width: float, logical_height: float,
+                     backing: float, quality: str) -> float:
+        """Pixels per point for the glow texture on a logical-size display.
+
+        Fixed presets scale the screen's long edge to the preset's long edge, supersampling
+        when the preset is larger than the display backing. Native follows the display and
+        keeps the quality setting's Low rule. Mirrors macOS RenderResolution.renderScale.
+        """
+        target = cls.target_long_edge(resolution)
+        if target is None:
+            return Quality.render_scale(quality, backing)
+        logical = max(float(logical_width), float(logical_height), 1.0)
+        base = max(float(backing), 1.0)
+        requested = target / logical
+        max_scale = max(base * 4.0, 4.0)
+        return min(max(requested, 0.125), max_scale)
+
+    @classmethod
+    def try_parse(cls, value) -> Optional[str]:
+        if not isinstance(value, str):
+            return None
+        text = value.strip().lower()
+        if not text:
+            return None
+        aliases = {
+            "native": cls.NATIVE, "display": cls.NATIVE, "display (native)": cls.NATIVE,
+            "360p": cls.P360, "360": cls.P360, "p360": cls.P360,
+            "480p": cls.P480, "480": cls.P480, "p480": cls.P480,
+            "720p": cls.P720, "720": cls.P720, "p720": cls.P720,
+            "1080p": cls.P1080, "1080": cls.P1080, "p1080": cls.P1080,
+            "2k": cls.K2, "1440p": cls.K2, "k2": cls.K2,
+            "4k": cls.K4, "2160p": cls.K4, "k4": cls.K4,
+            "5k": cls.K5, "k5": cls.K5,
+            "6k": cls.K6, "k6": cls.K6,
+            "8k": cls.K8, "4320p": cls.K8, "k8": cls.K8,
+        }
+        return aliases.get(text)
+
+    @classmethod
+    def normalize(cls, value) -> str:
+        return cls.try_parse(value) or cls.NATIVE
+
 
 class MusicSource:
     AUTOMATIC = "automatic"
@@ -219,12 +365,15 @@ class SettingsData:
     movingLights: bool = True
     equalizer: bool = True
     showInDock: bool = True
-    quality: str = Quality.NORMAL
+    quality: str = Quality.EXTREME
+    frameRateLimit: str = FrameRateLimit.INFINITE
+    resolution: str = RenderResolution.NATIVE
     reduceFlashing: bool = False
     musicSource: str = MusicSource.AUTOMATIC
     welcomeShown: bool = False
     onboardingDone: bool = False
     launchAtLogin: bool = False
+    autoCheckUpdates: bool = True
 
     def copy(self) -> "SettingsData":
         return SettingsData(**asdict(self))
@@ -248,6 +397,16 @@ def _normalize_enum_values(values: Dict[str, object]) -> None:
         raw = values.get(key)
         if isinstance(raw, str) and raw.lower() in table:
             values[key] = table[raw.lower()]
+    if "mode" in values and isinstance(values["mode"], str) and values["mode"].lower() == "calm":
+        values["mode"] = AnimationMode.IDLE
+    if "frameRateLimit" in values:
+        parsed_fps = FrameRateLimit.try_parse(values["frameRateLimit"])
+        if parsed_fps is not None:
+            values["frameRateLimit"] = parsed_fps
+    if "resolution" in values:
+        parsed_res = RenderResolution.try_parse(values["resolution"])
+        if parsed_res is not None:
+            values["resolution"] = parsed_res
 
 
 def clamp_settings(s: SettingsData) -> SettingsData:
@@ -262,7 +421,10 @@ def clamp_settings(s: SettingsData) -> SettingsData:
     if s.colorSource not in ColorSource.ALL:
         s.colorSource = ColorSource.ALBUM
     if s.quality not in Quality.ALL:
-        s.quality = Quality.NORMAL
+        s.quality = Quality.EXTREME
+    s.frameRateLimit = FrameRateLimit.normalize(s.frameRateLimit)
+    s.resolution = RenderResolution.normalize(s.resolution)
+    s.autoCheckUpdates = bool(s.autoCheckUpdates)
     if s.musicSource not in MusicSource.ALL:
         s.musicSource = MusicSource.AUTOMATIC
     if s.displays not in DisplayScope.ALL:

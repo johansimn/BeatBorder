@@ -49,6 +49,64 @@ if _np is not None:
 else:  # pragma: no cover - exercised when numpy is absent
     _ALPHA_CURVE_NP = _GAIN_CURVE_NP = _LUMN_ALPHA_CURVE_NP = _LUMN_GAIN_CURVE_NP = None
 
+_TAU = math.pi * 2.0
+
+
+def _csmooth(e0: float, e1: float, x: float) -> float:
+    t = _clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _cfrac(x: float) -> float:
+    return x - math.floor(x)
+
+
+def _chash2(x: int, y: int) -> Tuple[float, float]:
+    """PCG 2D hash ported from Shader.swift's hash2 (32-bit unsigned wraparound)."""
+    mask = 0xFFFFFFFF
+    vx = (x + 1024) & mask
+    vy = (y + 1024) & mask
+    vx = (vx * 1664525 + 1013904223) & mask
+    vy = (vy * 1664525 + 1013904223) & mask
+    vx = (vx + vy * 1664525) & mask
+    vy = (vy + vx * 1664525) & mask
+    vx ^= vx >> 16
+    vy ^= vy >> 16
+    vx = (vx + vy * 1664525) & mask
+    vy = (vy + vx * 1664525) & mask
+    vx ^= vx >> 16
+    vy ^= vy >> 16
+    return vx / 4294967295.0, vy / 4294967295.0
+
+
+def _np_lut_rgb(lut: List[OKLab], positions):
+    """Vectorised OKLab LUT lookup + sRGB conversion matching RimRaster._lut_at().srgb."""
+    labs = _np.asarray([[c.L, c.A, c.B] for c in lut], dtype=_np.float64)
+    n = len(lut)
+    x = (positions - _np.floor(positions)) * n
+    i0 = _np.floor(x).astype(_np.int64) % n
+    i1 = (i0 + 1) % n
+    t = x - _np.floor(x)
+    lab = labs[i0] + (labs[i1] - labs[i0]) * t[..., None]
+    L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
+    l = L + 0.3963377774 * A + 0.2158037573 * B
+    m = L - 0.1055613458 * A - 0.0638541728 * B
+    s_ = L - 0.0894841775 * A - 1.2914855480 * B
+    l3, m3, s3 = l * l * l, m * m * m, s_ * s_ * s_
+    r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
+    g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
+    b = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
+
+    def gamma(c):
+        c = _np.clip(c, 0.0, 1.0)
+        return _np.where(c <= 0.0031308, 12.92 * c, 1.055 * _np.power(c, 1.0 / 2.4) - 0.055)
+    return _np.stack([gamma(r), gamma(g), gamma(b)], axis=-1)
+
+
+def _np_smoothstep(e0: float, e1: float, x):
+    t = _np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
 
 class RimRaster:
     def __init__(self, width: int, height: int, scale: float, thickness_points: float,
@@ -58,11 +116,13 @@ class RimRaster:
         self.laid_out_thickness = thickness_points
         self.mode = mode
         self.lumn = mode == AnimationMode.LUMN
+        self.constellation = mode == AnimationMode.CONSTELLATION
         # Lumn's ambient wash is 1.5x thicker than the neon rim, swells up to 1.43x on beats and
-        # fades by 1.42x its swelled reach. Strips cover the full worst case.
-        self.thickness0 = thickness_points * scale * (1.5 if self.lumn else 1.0)
-        worst = self.thickness0 * ((1.42 * 1.43) if self.lumn else (1.55 * 1.35))
-        self.depth = int(max(1, min(math.ceil(worst) + 2, min(self.W, self.H) // 2)))
+        # fades by 1.42x its swelled reach. Constellation is 1.25x thicker (matching Overlay) and
+        # its reach/cut is 1.55x thickness. Strips cover the full worst case.
+        self.thickness0 = thickness_points * scale * (1.5 if self.lumn else (1.25 if self.constellation else 1.0))
+        depth_factor = (1.42 * 1.43) if self.lumn else ((1.55 * 1.55) if self.constellation else (1.55 * 1.35))
+        self.depth = int(max(1, min(math.ceil(self.thickness0 * depth_factor) + 2, min(self.W, self.H) // 2)))
         self.perimeter = 2 * (self.W + self.H)
         self.strips: List[Tuple[int, int, int, int]] = [
             (0, 0, self.W, self.depth),
@@ -112,6 +172,16 @@ class RimRaster:
         self._max_row = 0
         self._light_labs = [OKLab(0, 0, 0) for _ in range(4)]
         self._np_tables = None
+        # Constellation sprites, rebuilt each Prepare and rasterised additively over the rim band.
+        self._stars: List[Tuple[float, float, float, float, float, float, float, float]] = []
+        self._links: List[Tuple[float, float, float, float, float, float, float, float]] = []
+        self._c_lut: List[OKLab] = []
+        self._c_drive = self._c_pulse = self._c_level = self._c_drop = 0.0
+        self._c_travel = self._c_accent = self._c_phase = self._c_intensity = self._c_reach = 0.0
+        self._c_rim_np = None
+        self._c_neb_np = None
+        self._c_rim_pts = None
+        self._c_neb_pts = None
 
     def _rim_index(self, px: float, py: float, blend: float) -> int:
         w, h, per = self.W, self.H, self.perimeter
@@ -145,6 +215,9 @@ class RimRaster:
     # -------------------------------------------------------------- per-frame tables
 
     def prepare(self, f: LightFrame) -> None:
+        if self.constellation:
+            self._prepare_constellation(f)
+            return
         self._prepare_rows(f)
         self._prepare_perimeter(f)
         if _np is not None:
@@ -286,6 +359,8 @@ class RimRaster:
 
     def render(self, strip: int) -> bytes:
         """Return one strip as premultiplied RGBA bytes, row-major top-to-bottom."""
+        if self.constellation:
+            return self._render_constellation(strip)
         _, _, width, height = self.strips[strip]
         if _np is not None and self._np_tables is not None and self._p_np:
             return self._render_numpy(strip, width, height)
@@ -357,6 +432,347 @@ class RimRaster:
         flat[idx, 2] = blue.astype(_np.uint8)
         flat[idx, 3] = alpha
         return out.tobytes()
+
+    # ------------------------------------------------------------ constellation
+
+    def _prepare_constellation(self, f: LightFrame) -> None:
+        """Port of the Metal shader's Constellation branch: deterministic star cells, fine links,
+        twinkle, beat swell, a shooting star and a faint dark veil inside the rim band."""
+        self._stars.clear()
+        self._links.clear()
+        self._c_lut = list(f.lut)
+        if not self._c_lut:
+            self._c_rim_np = self._c_neb_np = None
+            self._c_rim_pts = self._c_neb_pts = None
+            return
+        self._c_pulse = f.pulse
+        self._c_level = f.level
+        self._c_drop = f.drop
+        self._c_travel = f.travel
+        self._c_accent = f.accent
+        self._c_phase = f.phase
+        self._c_intensity = f.intensity
+        self._c_drive = f.intensity * (0.86 + 0.20 * f.level)
+        th = max(self.thickness0 * (1 + 0.32 * f.pulse + 0.07 * f.level + 0.14 * f.drop), 1.0)
+        c_reach = self._c_reach = th * 1.22
+        cell = max(self.thickness0 * 0.50, 38.0)
+        beat = 1.0 + 0.55 * f.pulse + 0.16 * f.level + 0.20 * f.drop
+        clock = f.clock_value
+        blend = max(self.thickness0 * 0.6, 1.0)
+        limit = min(c_reach * 1.35, self.depth - 0.5)
+        white = OKLab(1.0, 0.0, 0.0)
+        W, H = self.W, self.H
+        max_cx = int(math.ceil(W / cell)) + 1
+        max_cy = int(math.ceil(H / cell)) + 1
+        for cy in range(-1, max_cy + 1):
+            for cx in range(-1, max_cx + 1):
+                hx, hy = _chash2(cx, cy)
+                if hx < 0.30:
+                    continue
+                drift_x = math.sin(clock * 0.07 + hy * _TAU) * cell * 0.10
+                drift_y = math.cos(clock * 0.06 + hx * _TAU) * cell * 0.10
+                sx = (cx + 0.16 + 0.68 * hx) * cell + drift_x
+                sy = (cy + 0.16 + 0.68 * hy) * cell + drift_y
+                ds = min(min(sy, H - sy), min(sx, W - sx))
+                if ds < 0 or ds > limit:
+                    continue
+                fade = 1.0 - _csmooth(c_reach * 0.55, c_reach * 1.35, ds)
+                tw = 0.58 + 0.42 * math.sin(clock * (0.7 + 1.4 * hx) + hy * _TAU + f.phase * _TAU)
+                tw = 0.42 + 0.58 * max(tw, 0.0)
+                pos = self._rim_index(sx, sy, blend) / self.perimeter
+                wave = 0.72 + 0.28 * math.sin(pos * 14.0 - clock * 0.9 + hy * _TAU)
+                col = self._lut_at(self._c_lut, _cfrac((sx + sy * 0.63) / (W + H) + f.phase))
+                anchor = _csmooth(0.82, 0.98, hx)
+                hot = col.lerp(white, 0.52 + 0.30 * anchor).srgb
+                radius = (1.0 + 2.4 * hy) * (0.82 + 0.34 * tw) * (1.0 + 0.38 * f.pulse) * (1.0 + 1.6 * anchor)
+                weight = fade * tw * beat * wave
+                self._stars.append((sx, sy, radius, weight, anchor, hot[0], hot[1], hot[2]))
+                for k in (0, 1):
+                    nx_cell = cx + (1 if k == 0 else 0)
+                    ny_cell = cy + (0 if k == 0 else 1)
+                    nhx, nhy = _chash2(nx_cell, ny_cell)
+                    if nhx < 0.25 or hy > 0.80:
+                        continue
+                    ndrift_x = math.sin(clock * 0.07 + nhy * _TAU) * cell * 0.10
+                    ndrift_y = math.cos(clock * 0.06 + nhx * _TAU) * cell * 0.10
+                    nx = (nx_cell + 0.16 + 0.68 * nhx) * cell + ndrift_x
+                    ny = (ny_cell + 0.16 + 0.68 * nhy) * cell + ndrift_y
+                    nds = min(min(ny, H - ny), min(nx, W - nx))
+                    if nds < 0 or nds > limit:
+                        continue
+                    dx, dy = nx - sx, ny - sy
+                    length = math.hypot(dx, dy)
+                    if length > cell * 1.50:
+                        continue
+                    link_col = col.lerp(white, 0.35).srgb
+                    alpha_base = (1.0 - length / (cell * 1.50)) * fade * (0.28 + 0.26 * f.pulse + 0.10 * f.level)
+                    self._links.append((sx, sy, nx, ny, alpha_base,
+                                        link_col[0], link_col[1], link_col[2]))
+        per = self.perimeter
+        if _np is not None:
+            pos_np = (_np.arange(per, dtype=_np.float64) + 0.5) / per
+            self._c_rim_np = _np_lut_rgb(self._c_lut, pos_np + f.phase)
+            self._c_neb_np = _np_lut_rgb(self._c_lut, pos_np + f.phase * 0.5)
+            self._c_rim_pts = None
+            self._c_neb_pts = None
+        else:
+            self._c_rim_np = None
+            self._c_neb_np = None
+            self._c_rim_pts = [self._lut_at(self._c_lut, (i + 0.5) / per + f.phase).srgb for i in range(per)]
+            self._c_neb_pts = [self._lut_at(self._c_lut, (i + 0.5) / per + f.phase * 0.5).srgb for i in range(per)]
+
+    @staticmethod
+    def _add_pixel(out: bytearray, idx: int, r: float, g: float, b: float, a: float) -> None:
+        off = idx * 4
+        cur_a, cur_r, cur_g, cur_b = out[off + 3], out[off], out[off + 1], out[off + 2]
+        na = min(255.0, cur_a + a * 255.0)
+        nr = min(na, cur_r + r * 255.0)
+        ng = min(na, cur_g + g * 255.0)
+        nb = min(na, cur_b + b * 255.0)
+        A = int(_clamp(round(na), 0, 255))
+        R = min(A, int(_clamp(round(nr), 0, 255)))
+        G = min(A, int(_clamp(round(ng), 0, 255)))
+        B = min(A, int(_clamp(round(nb), 0, 255)))
+        out[off] = R
+        out[off + 1] = G
+        out[off + 2] = B
+        out[off + 3] = A
+
+    @staticmethod
+    def _np_add_pixels(patch, rr, gg, bb, aa) -> None:
+        cur = patch.astype(_np.float64)
+        cur_a, cur_r, cur_g, cur_b = cur[..., 3], cur[..., 0], cur[..., 1], cur[..., 2]
+        na = _np.minimum(255.0, cur_a + aa * 255.0)
+        nr = _np.minimum(na, cur_r + rr * 255.0)
+        ng = _np.minimum(na, cur_g + gg * 255.0)
+        nb = _np.minimum(na, cur_b + bb * 255.0)
+        A = _np.clip(_np.rint(na), 0, 255).astype(_np.uint8)
+        R = _np.minimum(A, _np.clip(_np.rint(nr), 0, 255).astype(_np.uint8))
+        G = _np.minimum(A, _np.clip(_np.rint(ng), 0, 255).astype(_np.uint8))
+        B = _np.minimum(A, _np.clip(_np.rint(nb), 0, 255).astype(_np.uint8))
+        patch[..., 0] = R
+        patch[..., 1] = G
+        patch[..., 2] = B
+        patch[..., 3] = A
+
+    def _render_constellation(self, strip: int) -> bytes:
+        if _np is not None and self._c_rim_np is not None and self._p_np:
+            return self._render_constellation_numpy(strip)
+        return self._render_constellation_pure(strip)
+
+    def _render_constellation_numpy(self, strip: int) -> bytes:
+        sx0, sy0, width, height = self.strips[strip]
+        if not self._c_lut:
+            return bytes(width * height * 4)
+        p = self._p_np[strip]
+        r = self._row_np[strip]
+        drive = self._c_drive
+        rim_scale = max(self.thickness0 * 0.075, 1.0)
+        neb_scale = max(self.thickness0 * 0.62, 1.0)
+        veil_reach = max(self._c_reach * 1.55, 1.0)
+        shoot_head = _cfrac(self._c_travel)
+        shoot_col = self._lut_at(self._c_lut, _cfrac(self._c_travel + 0.12)).lerp(OKLab(1, 0, 0), 0.68).srgb
+        shoot_base = 0.30 + 0.70 * self._c_accent
+        rim_k = 0.16 + 0.10 * self._c_pulse
+        rim_a = 0.10 + 0.08 * self._c_pulse
+        neb_k = 0.030 + 0.045 * self._c_pulse
+        veil_k = 0.36 * min(1.0, self._c_intensity)
+        d = r.astype(_np.float64) + 0.5
+        pos = (p.astype(_np.float64) + 0.5) / self.perimeter
+        rim = _np.exp(-d / rim_scale)
+        dd = pos - shoot_head + 0.5
+        dd = dd - _np.floor(dd) - 0.5
+        shoot_raw = (_np.exp(-_np.maximum(-dd, 0.0) / 0.052)
+                     * _np.exp(-_np.maximum(dd, 0.0) / (0.052 * 0.22)) * shoot_base)
+        veil = (veil_k * (1.0 - _np_smoothstep(0.0, veil_reach, d))
+                * (1.0 - _np_smoothstep(self.depth * 0.88, self.depth, d)))
+        rim_col = self._c_rim_np[p]
+        neb_col = self._c_neb_np[p]
+        neb_f = neb_k * _np.exp(-d / neb_scale)
+        rr = neb_col[:, 0] * neb_f + rim_col[:, 0] * rim * rim_k + shoot_col[0] * shoot_raw * 0.85 + 0.010 * veil
+        gg = neb_col[:, 1] * neb_f + rim_col[:, 1] * rim * rim_k + shoot_col[1] * shoot_raw * 0.85 + 0.012 * veil
+        bb = neb_col[:, 2] * neb_f + rim_col[:, 2] * rim * rim_k + shoot_col[2] * shoot_raw * 0.85 + 0.030 * veil
+        aa = _np.clip((rim * rim_a + shoot_raw * 0.80 + 0.012) * drive + veil, 0.0, 1.0)
+        red = _np.clip(rr * drive, 0.0, aa)
+        green = _np.clip(gg * drive, 0.0, aa)
+        blue = _np.clip(bb * drive, 0.0, aa)
+        A = _np.clip(_np.rint(aa * 255.0), 0, 255).astype(_np.uint8)
+        R = _np.minimum(A, _np.clip(_np.rint(red * 255.0), 0, 255).astype(_np.uint8))
+        G = _np.minimum(A, _np.clip(_np.rint(green * 255.0), 0, 255).astype(_np.uint8))
+        B = _np.minimum(A, _np.clip(_np.rint(blue * 255.0), 0, 255).astype(_np.uint8))
+        out = _np.empty((height, width, 4), dtype=_np.uint8)
+        out[..., 0] = R.reshape(height, width)
+        out[..., 1] = G.reshape(height, width)
+        out[..., 2] = B.reshape(height, width)
+        out[..., 3] = A.reshape(height, width)
+        if drive <= 0.0005:
+            return out.tobytes()
+        line_w = max(1.0, self.thickness0 * 0.009)
+        x_limit = sx0 + width - 1
+        y_limit = sy0 + height - 1
+        for (x1, y1, x2, y2, alpha_base, lr, lg, lb) in self._links:
+            if alpha_base <= 0.001:
+                continue
+            x0 = max(sx0, int(math.floor(min(x1, x2) - line_w * 3.0 - 1.0)))
+            x1i = min(x_limit, int(math.ceil(max(x1, x2) + line_w * 3.0 + 1.0)))
+            y0 = max(sy0, int(math.floor(min(y1, y2) - line_w * 3.0 - 1.0)))
+            y1i = min(y_limit, int(math.ceil(max(y1, y2) + line_w * 3.0 + 1.0)))
+            if x1i < x0 or y1i < y0:
+                continue
+            px = _np.arange(x0, x1i + 1, dtype=_np.float64)[None, :] + 0.5
+            py = _np.arange(y0, y1i + 1, dtype=_np.float64)[:, None] + 0.5
+            bax, bay = x2 - x1, y2 - y1
+            pax, pay = px - x1, py - y1
+            h = _np.clip((pax * bax + pay * bay) / max(bax * bax + bay * bay, 1e-4), 0.0, 1.0)
+            dx, dy = pax - bax * h, pay - bay * h
+            ld = _np.sqrt(dx * dx + dy * dy)
+            line = _np.exp(-(ld * ld) / max(line_w * line_w, 1e-3))
+            la = _np.where(line >= 0.002, line * alpha_base, 0.0)
+            if not bool(_np.any(la >= 0.002)):
+                continue
+            self._np_add_pixels(out[y0 - sy0:y1i - sy0 + 1, x0 - sx0:x1i - sx0 + 1],
+                                lr * la * drive, lg * la * drive, lb * la * drive, la * 0.55 * drive)
+        for (sx, sy, rad, weight, anchor, sr, sg, sb) in self._stars:
+            if weight <= 0.001:
+                continue
+            x0 = max(sx0, int(math.floor(sx - rad * 3.0)))
+            x1i = min(x_limit, int(math.ceil(sx + rad * 3.0)))
+            y0 = max(sy0, int(math.floor(sy - rad * 3.0)))
+            y1i = min(y_limit, int(math.ceil(sy + rad * 3.0)))
+            if x1i < x0 or y1i < y0:
+                continue
+            px = _np.arange(x0, x1i + 1, dtype=_np.float64)[None, :] + 0.5
+            py = _np.arange(y0, y1i + 1, dtype=_np.float64)[:, None] + 0.5
+            dx, dy = px - sx, py - sy
+            d2 = dx * dx + dy * dy
+            r2 = max(rad * rad, 1e-3)
+            core = _np.exp(-d2 / r2)
+            halo = _np.exp(-d2 / (r2 * 4.0))
+            sa = (core * 0.95 + halo * 0.32) * weight
+            if anchor > 0.01:
+                gx = (_np.exp(-_np.abs(dx) / max(rad * 0.7, 1.0))
+                      * _np.exp(-_np.abs(dy) / max(rad * 6.0, 1.0)))
+                gy = (_np.exp(-_np.abs(dy) / max(rad * 0.7, 1.0))
+                      * _np.exp(-_np.abs(dx) / max(rad * 6.0, 1.0)))
+                sa = sa + (gx + gy) * 0.18 * anchor * weight
+            sa = _np.where(sa >= 0.002, sa, 0.0)
+            if not bool(_np.any(sa >= 0.002)):
+                continue
+            self._np_add_pixels(out[y0 - sy0:y1i - sy0 + 1, x0 - sx0:x1i - sx0 + 1],
+                                sr * sa * drive, sg * sa * drive, sb * sa * drive, sa * 0.82 * drive)
+        return out.tobytes()
+
+    def _render_constellation_pure(self, strip: int) -> bytes:
+        sx0, sy0, width, height = self.strips[strip]
+        out = bytearray(width * height * 4)
+        if not self._c_lut:
+            return bytes(out)
+        if self._c_rim_pts is None:
+            if self._c_rim_np is not None:
+                self._c_rim_pts = [tuple(c) for c in self._c_rim_np.tolist()]
+                self._c_neb_pts = [tuple(c) for c in self._c_neb_np.tolist()]
+            else:  # pragma: no cover - only when numpy is missing and prepare skipped
+                per = self.perimeter
+                self._c_rim_pts = [self._lut_at(self._c_lut, (i + 0.5) / per + self._c_phase).srgb for i in range(per)]
+                self._c_neb_pts = [self._lut_at(self._c_lut, (i + 0.5) / per + self._c_phase * 0.5).srgb for i in range(per)]
+        p_idx = self._p_index[strip]
+        r_idx = self._row_index[strip]
+        drive = self._c_drive
+        rim_scale = max(self.thickness0 * 0.075, 1.0)
+        neb_scale = max(self.thickness0 * 0.62, 1.0)
+        veil_reach = max(self._c_reach * 1.55, 1.0)
+        shoot_head = _cfrac(self._c_travel)
+        shoot_col = self._lut_at(self._c_lut, _cfrac(self._c_travel + 0.12)).lerp(OKLab(1, 0, 0), 0.68).srgb
+        shoot_base = 0.30 + 0.70 * self._c_accent
+        rim_k = 0.16 + 0.10 * self._c_pulse
+        rim_a = 0.10 + 0.08 * self._c_pulse
+        neb_k = 0.030 + 0.045 * self._c_pulse
+        veil_k = 0.36 * min(1.0, self._c_intensity)
+        per = self.perimeter
+        rim_pts, neb_pts = self._c_rim_pts, self._c_neb_pts
+        for j in range(height):
+            base = j * width
+            for i in range(width):
+                k = base + i
+                p = p_idx[k]
+                d = r_idx[k] + 0.5
+                pos = (p + 0.5) / per
+                rim = math.exp(-d / rim_scale)
+                shoot_raw = self._streak(pos, shoot_head, 0.052) * shoot_base
+                veil = (veil_k * (1.0 - _csmooth(0.0, veil_reach, d))
+                        * (1.0 - _csmooth(self.depth * 0.88, self.depth, d)))
+                rim_col = rim_pts[p]
+                neb_col = neb_pts[p]
+                neb_f = neb_k * math.exp(-d / neb_scale)
+                r = neb_col[0] * neb_f + rim_col[0] * rim * rim_k + shoot_col[0] * shoot_raw * 0.85 + 0.010 * veil
+                g = neb_col[1] * neb_f + rim_col[1] * rim * rim_k + shoot_col[1] * shoot_raw * 0.85 + 0.012 * veil
+                b = neb_col[2] * neb_f + rim_col[2] * rim * rim_k + shoot_col[2] * shoot_raw * 0.85 + 0.030 * veil
+                a = _clamp((rim * rim_a + shoot_raw * 0.80 + 0.012) * drive + veil, 0.0, 1.0)
+                r = _clamp(r * drive, 0.0, a)
+                g = _clamp(g * drive, 0.0, a)
+                b = _clamp(b * drive, 0.0, a)
+                A = int(_clamp(round(a * 255.0), 0, 255))
+                R = min(A, int(_clamp(round(r * 255.0), 0, 255)))
+                G = min(A, int(_clamp(round(g * 255.0), 0, 255)))
+                B = min(A, int(_clamp(round(b * 255.0), 0, 255)))
+                off = k * 4
+                out[off] = R
+                out[off + 1] = G
+                out[off + 2] = B
+                out[off + 3] = A
+        if drive <= 0.0005:
+            return bytes(out)
+        line_w = max(1.0, self.thickness0 * 0.009)
+        x_limit = sx0 + width - 1
+        y_limit = sy0 + height - 1
+        for (x1, y1, x2, y2, alpha_base, lr, lg, lb) in self._links:
+            if alpha_base <= 0.001:
+                continue
+            x0 = max(sx0, int(math.floor(min(x1, x2) - line_w * 3.0 - 1.0)))
+            x1i = min(x_limit, int(math.ceil(max(x1, x2) + line_w * 3.0 + 1.0)))
+            y0 = max(sy0, int(math.floor(min(y1, y2) - line_w * 3.0 - 1.0)))
+            y1i = min(y_limit, int(math.ceil(max(y1, y2) + line_w * 3.0 + 1.0)))
+            bax, bay = x2 - x1, y2 - y1
+            for py in range(y0, y1i + 1):
+                row = (py - sy0) * width
+                for px in range(x0, x1i + 1):
+                    pax, pay = px + 0.5 - x1, py + 0.5 - y1
+                    h = _clamp((pax * bax + pay * bay) / max(bax * bax + bay * bay, 1e-4), 0.0, 1.0)
+                    dx, dy = pax - bax * h, pay - bay * h
+                    ld2 = dx * dx + dy * dy
+                    line = math.exp(-ld2 / max(line_w * line_w, 1e-3))
+                    if line < 0.002:
+                        continue
+                    la = line * alpha_base
+                    self._add_pixel(out, row + (px - sx0), lr * la * drive, lg * la * drive,
+                                    lb * la * drive, la * 0.55 * drive)
+        for (sx, sy, rad, weight, anchor, sr, sg, sb) in self._stars:
+            if weight <= 0.001:
+                continue
+            x0 = max(sx0, int(math.floor(sx - rad * 3.0)))
+            x1i = min(x_limit, int(math.ceil(sx + rad * 3.0)))
+            y0 = max(sy0, int(math.floor(sy - rad * 3.0)))
+            y1i = min(y_limit, int(math.ceil(sy + rad * 3.0)))
+            r2 = max(rad * rad, 1e-3)
+            anchored = anchor > 0.01
+            rx, ry = max(rad * 0.7, 1.0), max(rad * 6.0, 1.0)
+            for py in range(y0, y1i + 1):
+                row = (py - sy0) * width
+                for px in range(x0, x1i + 1):
+                    dx, dy = px + 0.5 - sx, py + 0.5 - sy
+                    d2 = dx * dx + dy * dy
+                    core = math.exp(-d2 / r2)
+                    halo = math.exp(-d2 / (r2 * 4.0))
+                    sa = (core * 0.95 + halo * 0.32) * weight
+                    if anchored:
+                        gx = math.exp(-abs(dx) / rx) * math.exp(-abs(dy) / ry)
+                        gy = math.exp(-abs(dy) / rx) * math.exp(-abs(dx) / ry)
+                        sa += (gx + gy) * 0.18 * anchor * weight
+                    if sa < 0.002:
+                        continue
+                    self._add_pixel(out, row + (px - sx0), sr * sa * drive, sg * sa * drive,
+                                    sb * sa * drive, sa * 0.82 * drive)
+        return bytes(out)
 
     def render_all(self) -> List[Tuple[int, int, int, int, bytes]]:
         """Return ``[(x, y, w, h, premultiplied RGBA), ...]`` for all four strips."""

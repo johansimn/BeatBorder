@@ -151,6 +151,95 @@ enum Quality: String, CaseIterable {
     }
 }
 
+/// Frame-rate cap while music drives the light. `infinite` leaves the rate to the display.
+enum FrameRateLimit: String, CaseIterable, Identifiable, Sendable {
+    case fps30 = "30"
+    case fps60 = "60"
+    case fps75 = "75"
+    case fps90 = "90"
+    case fps100 = "100"
+    case fps120 = "120"
+    case fps144 = "144"
+    case fps165 = "165"
+    case fps180 = "180"
+    case fps240 = "240"
+    case fps360 = "360"
+    case fps480 = "480"
+    case infinite
+
+    var id: String { rawValue }
+
+    /// Fixed cap in frames per second, or nil for no software cap.
+    var fps: Float? { self == .infinite ? nil : Float(rawValue) }
+
+    var title: String { self == .infinite ? "Infinite" : "\(rawValue) fps" }
+}
+
+/// Resolution of the glow textures. `native` matches the display's backing resolution.
+enum RenderResolution: String, CaseIterable, Identifiable, Sendable {
+    case native
+    case p360 = "360p"
+    case p480 = "480p"
+    case p720 = "720p"
+    case p1080 = "1080p"
+    case k2 = "2k"
+    case k4 = "4k"
+    case k5 = "5k"
+    case k6 = "6k"
+    case k8 = "8k"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .native: return "Display (Native)"
+        case .p360: return "360p"
+        case .p480: return "480p"
+        case .p720: return "720p"
+        case .p1080: return "1080p"
+        case .k2: return "2K"
+        case .k4: return "4K"
+        case .k5: return "5K"
+        case .k6: return "6K"
+        case .k8: return "8K"
+        }
+    }
+
+    /// Landscape target size in pixels for fixed presets.
+    var pixelSize: (width: CGFloat, height: CGFloat)? {
+        switch self {
+        case .native: return nil
+        case .p360: return (640, 360)
+        case .p480: return (854, 480)
+        case .p720: return (1280, 720)
+        case .p1080: return (1920, 1080)
+        case .k2: return (2560, 1440)
+        case .k4: return (3840, 2160)
+        case .k5: return (5120, 2880)
+        case .k6: return (6016, 3384)
+        case .k8: return (7680, 4320)
+        }
+    }
+
+    var targetLongEdge: CGFloat? {
+        guard let size = pixelSize else { return nil }
+        return max(size.width, size.height)
+    }
+
+    /// Pixels per point for the glow texture on a display with `logicalSize` points backed at
+    /// `backing` pixels per point. Fixed presets scale the screen's long edge to the preset's
+    /// long edge, supersampling when the preset is larger than the display backing. Native
+    /// follows the display and keeps the quality setting's Low rule.
+    func renderScale(logicalSize: CGSize, backing: CGFloat, quality: Quality) -> CGFloat {
+        guard let target = targetLongEdge else { return quality.renderScale(backing: backing) }
+        let logical = max(logicalSize.width, logicalSize.height, 1)
+        let base = max(backing, 1)
+        let requested = target / logical
+        let maxScale = max(base * 4, 4)
+        return min(max(requested, 0.125), maxScale)
+    }
+}
+
 /// Which app's music drives the light.
 enum MusicSource: String, CaseIterable {
     case automatic, spotify, appleMusic
@@ -178,7 +267,9 @@ struct RenderSettings {
     var intensity = 0.85
     var thickness = 60.0
     var sensitivity = 0.6
-    var quality = Quality.normal
+    var quality = Quality.extreme
+    var frameRateLimit = FrameRateLimit.infinite
+    var resolution = RenderResolution.native
     var equalizer = true
     var movingLights = true
     var reduceFlashing = false
@@ -214,7 +305,9 @@ final class Settings {
             "movingLights": true,
             "equalizer": true,
             "showInDock": true,
-            "quality": Quality.normal.rawValue,
+            "quality": Quality.extreme.rawValue,
+            "frameRateLimit": FrameRateLimit.infinite.rawValue,
+            "resolution": RenderResolution.native.rawValue,
             "reduceFlashing": false,
             "musicSource": MusicSource.automatic.rawValue,
         ])
@@ -224,6 +317,7 @@ final class Settings {
     private func refreshRender() {
         render = RenderSettings(enabled: enabled, mode: mode, colorStyle: colorStyle, intensity: intensity,
                                 thickness: thickness, sensitivity: sensitivity, quality: quality,
+                                frameRateLimit: frameRateLimit, resolution: resolution,
                                 equalizer: equalizer, movingLights: movingLights, reduceFlashing: reduceFlashing)
     }
 
@@ -305,8 +399,20 @@ final class Settings {
     }
 
     var quality: Quality {
-        get { Quality(rawValue: d.string(forKey: "quality") ?? "") ?? .normal }
+        get { Quality(rawValue: d.string(forKey: "quality") ?? "") ?? .extreme }
         set { d.set(newValue.rawValue, forKey: "quality"); changed() }
+    }
+
+    /// Cap for the active frame rate. Infinite leaves it to the display's maximum refresh rate.
+    var frameRateLimit: FrameRateLimit {
+        get { FrameRateLimit(rawValue: d.string(forKey: "frameRateLimit") ?? "") ?? .infinite }
+        set { d.set(newValue.rawValue, forKey: "frameRateLimit"); changed() }
+    }
+
+    /// Resolution of the glow textures: the display's native backing or a fixed preset.
+    var resolution: RenderResolution {
+        get { RenderResolution(rawValue: d.string(forKey: "resolution") ?? "") ?? .native }
+        set { d.set(newValue.rawValue, forKey: "resolution"); changed() }
     }
 
     /// Show a Dock icon that toggles the light when clicked (and can be kept in the Dock).

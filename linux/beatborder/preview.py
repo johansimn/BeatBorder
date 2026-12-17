@@ -126,7 +126,10 @@ def _blend_premultiplied(dst: bytearray, w: int, h: int, x0: int, y0: int, sw: i
 
 
 def _frame_for(mode: str, colors: Sequence[RGB], pulse: float = 0.35) -> Tuple[LightFrame, List[OKLab]]:
-    if mode == AnimationMode.LUMN:
+    lumn = mode == AnimationMode.LUMN
+    constellation = mode == AnimationMode.CONSTELLATION
+    neon = not lumn and not constellation
+    if lumn:
         labs = [OKLab.from_srgb(c) for c in colors[:2]]
         lut = LightEngine.lumn_ring(labs)
     else:
@@ -142,13 +145,14 @@ def _frame_for(mode: str, colors: Sequence[RGB], pulse: float = 0.35) -> Tuple[L
         pulse=pulse,
         level=0.45,
         travel=0.16,
-        accent=0.25 if mode != AnimationMode.LUMN else 0.0,
-        streaks=1.0 if mode != AnimationMode.LUMN else 0.0,
+        accent=0.25 if not lumn else 0.0,
+        streaks=1.0 if neon else 0.0,
         drop=0.0,
-        eq_amount=0.75 if mode != AnimationMode.LUMN else 0.0,
+        eq_amount=0.75 if neon else 0.0,
         eq=[0.25 + 0.55 * abs(math.sin(i * 0.7)) for i in range(24)],
         quality=Quality.level(Quality.NORMAL),
-        lumn=mode == AnimationMode.LUMN,
+        lumn=lumn,
+        constellation=constellation,
     )
     return f, lut
 

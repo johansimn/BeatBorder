@@ -163,7 +163,7 @@ class BeatBorderController:
     def status_text(self) -> str:
         s = self.store.current
         if not AnimationMode.needs_beat(s.mode):
-            return "Beat Sync: off (choose Music Sync or Lumn)"
+            return "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
         if not s.enabled:
             return "Beat Sync: off"
         return self.audio.status

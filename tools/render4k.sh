@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Offline 4K media renderer for BeatBorder (real Metal glow shader over a mock desktop):
+# Offline 4K media renderer for BeatBorder (real Metal glow shader over a realistic desktop scene):
 #   tools/render4k.sh images /tmp/beat-media
 #   tools/render4k.sh stills /tmp/beat-media
 #   tools/render4k.sh diagrams /tmp/beat-media

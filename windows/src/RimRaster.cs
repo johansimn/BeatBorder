@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace BeatBorder;
@@ -16,10 +17,12 @@ sealed class RimRaster
 {
     public readonly int W, H, Depth;
     public readonly float LaidOutThickness;
-    public readonly AnimationMode Mode;
+    public     readonly AnimationMode Mode;
     readonly bool lumn;
+    readonly bool constellation;
     readonly int perimeter;
     readonly float thickness0;
+
     public readonly (int x, int y, int w, int h)[] Strips;
     readonly ushort[][] pIndex;
     readonly ushort[][] rowIndex;
@@ -28,6 +31,14 @@ sealed class RimRaster
     readonly float[] tube, near, hazeBloom;
     int maxRow;
     readonly OKLab[] lightLabs = new OKLab[4];
+
+    // Constellation sprites, rebuilt each Prepare and rasterised additively over the rim band.
+    struct StarSprite { public float X, Y, Radius, Weight, Anchor, R, G, B; }
+    struct LinkSprite { public float X1, Y1, X2, Y2, AlphaBase, R, G, B; }
+    readonly List<StarSprite> stars = new();
+    readonly List<LinkSprite> links = new();
+    OKLab[] cLut = Array.Empty<OKLab>();
+    float cDrive, cPulse, cLevel, cDrop, cTravel, cAccent, cPhase, cIntensity, cReach;
 
     const int CurveSize = 4096;
     const float CurveScale = 256f;
@@ -57,11 +68,14 @@ sealed class RimRaster
         LaidOutThickness = thicknessPoints;
         Mode = mode;
         lumn = mode == AnimationMode.Lumn;
+        constellation = mode == AnimationMode.Constellation;
         // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
-        // (pulse + level + drop) and fades out by 1.42× its swelled reach. The strip must cover
-        // the full worst-case depth so the wash never hits a clipped edge.
-        thickness0 = thicknessPoints * scale * (lumn ? 1.5f : 1f);
-        Depth = (int)Math.Max(1, Math.Min(MathF.Ceiling(thickness0 * (lumn ? 1.42f * 1.43f : 1.55f * 1.35f)) + 2, Math.Min(W, H) / 2));
+        // (pulse + level + drop) and fades out by 1.42× its swelled reach. Constellation is 1.25×
+        // thicker (matching Overlay) and its reach/cut is 1.55× thick. The strip must cover the
+        // full worst-case depth so the wash or star field never hits a clipped edge.
+        thickness0 = thicknessPoints * scale * (lumn ? 1.5f : (constellation ? 1.25f : 1f));
+        float depthFactor = lumn ? 1.42f * 1.43f : (constellation ? 1.55f * 1.55f : 1.55f * 1.35f);
+        Depth = (int)Math.Max(1, Math.Min(MathF.Ceiling(thickness0 * depthFactor) + 2, Math.Min(W, H) / 2));
         perimeter = 2 * (W + H);
         colR = new float[perimeter]; colG = new float[perimeter]; colB = new float[perimeter];
         kTube = new float[perimeter]; kNear = new float[perimeter]; drive = new float[perimeter];
@@ -136,8 +150,120 @@ sealed class RimRaster
     /// Per-frame tables. Call once per frame before rendering the strips.
     public void Prepare(LightFrame f)
     {
+        if (constellation) { PrepareConstellation(f); return; }
         PrepareRows(f);
         PreparePerimeter(f);
+    }
+
+    static float Smooth(float e0, float e1, float x)
+    {
+        float t = Math.Clamp((x - e0) / (e1 - e0), 0f, 1f);
+        return t * t * (3 - 2 * t);
+    }
+
+    static float Frac(float x) => x - MathF.Floor(x);
+
+    /// PCG 2D hash ported from Shader.swift's hash2.
+    static (float x, float y) Hash2(int x, int y)
+    {
+        unchecked
+        {
+            uint vx = (uint)(x + 1024), vy = (uint)(y + 1024);
+            vx = vx * 1664525u + 1013904223u;
+            vy = vy * 1664525u + 1013904223u;
+            vx += vy * 1664525u; vy += vx * 1664525u;
+            vx ^= vx >> 16; vy ^= vy >> 16;
+            vx += vy * 1664525u; vy += vx * 1664525u;
+            vx ^= vx >> 16; vy ^= vy >> 16;
+            return (vx * (1f / 4294967295f), vy * (1f / 4294967295f));
+        }
+    }
+
+    float EdgeDistance(float px, float py) => Math.Min(Math.Min(py, H - py), Math.Min(px, W - px));
+
+    float RimPositionAt(float px, float py, float blend) => (float)RimIndex(px, py, blend) / perimeter;
+
+    static float SegmentDistance(float px, float py, float ax, float ay, float bx, float by)
+    {
+        float pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
+        float h = Math.Clamp((pax * bax + pay * bay) / MathF.Max(bax * bax + bay * bay, 1e-4f), 0f, 1f);
+        float dx = pax - bax * h, dy = pay - bay * h;
+        return MathF.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// Port of the Metal shader's Constellation branch: a deterministic star field with fine
+    /// links, twinkle, beat swell, a shooting star and a faint dark veil inside the rim band.
+    void PrepareConstellation(LightFrame f)
+    {
+        stars.Clear(); links.Clear();
+        maxRow = Depth;
+        if (f.Lut.Length == 0) return;
+        cLut = f.Lut;
+        cPulse = f.Pulse; cLevel = f.Level; cDrop = f.Drop;
+        cTravel = f.Travel; cAccent = f.Accent; cPhase = f.Phase;
+        cIntensity = f.Intensity;
+        cDrive = f.Intensity * (0.86f + 0.20f * f.Level);
+        float th = MathF.Max(thickness0 * (1 + 0.32f * f.Pulse + 0.07f * f.Level + 0.14f * f.Drop), 1f);
+        cReach = th * 1.22f;
+        float cell = MathF.Max(thickness0 * 0.50f, 38f);
+        float lineW = MathF.Max(1f, thickness0 * 0.009f);
+        float beat = 1f + 0.55f * f.Pulse + 0.16f * f.Level + 0.20f * f.Drop;
+        float clock = f.ClockValue;
+        float blend = MathF.Max(thickness0 * 0.6f, 1f);
+        float limit = MathF.Min(cReach * 1.35f, Depth - 0.5f);
+        var white = new OKLab(1, 0, 0);
+        int maxCx = (int)MathF.Ceiling(W / cell) + 1;
+        int maxCy = (int)MathF.Ceiling(H / cell) + 1;
+        for (int cy = -1; cy <= maxCy; cy++)
+        {
+            for (int cx = -1; cx <= maxCx; cx++)
+            {
+                var h = Hash2(cx, cy);
+                if (h.x < 0.30f) continue;
+                float driftX = MathF.Sin(clock * 0.07f + h.y * 6.2831853f) * cell * 0.10f;
+                float driftY = MathF.Cos(clock * 0.06f + h.x * 6.2831853f) * cell * 0.10f;
+                float sx = (cx + 0.16f + 0.68f * h.x) * cell + driftX;
+                float sy = (cy + 0.16f + 0.68f * h.y) * cell + driftY;
+                float ds = EdgeDistance(sx, sy);
+                if (ds < 0 || ds > limit) continue;
+                float fade = 1f - Smooth(cReach * 0.55f, cReach * 1.35f, ds);
+                float tw = 0.58f + 0.42f * MathF.Sin(clock * (0.7f + 1.4f * h.x) + h.y * 6.2831853f + f.Phase * 6.2831853f);
+                tw = 0.42f + 0.58f * MathF.Max(tw, 0f);
+                float pos = RimPositionAt(sx, sy, blend);
+                float wave = 0.72f + 0.28f * MathF.Sin(pos * 14f - clock * 0.9f + h.y * 6.2831853f);
+                var col = LutAt(cLut, Frac((sx + sy * 0.63f) / (W + H) + f.Phase));
+                float anchor = Smooth(0.82f, 0.98f, h.x);
+                var hot = col.Lerp(white, 0.52f + 0.30f * anchor).Srgb;
+                float radius = (1f + 2.4f * h.y) * (0.82f + 0.34f * tw) * (1f + 0.38f * f.Pulse) * (1f + 1.6f * anchor);
+                stars.Add(new StarSprite
+                {
+                    X = sx, Y = sy, Radius = radius, Weight = fade * tw * beat * wave, Anchor = anchor,
+                    R = hot.X, G = hot.Y, B = hot.Z,
+                });
+                for (int k = 0; k < 2; k++)
+                {
+                    int nxCell = cx + (k == 0 ? 1 : 0), nyCell = cy + (k == 0 ? 0 : 1);
+                    var nh = Hash2(nxCell, nyCell);
+                    if (nh.x < 0.25f || h.y > 0.80f) continue;
+                    float ndriftX = MathF.Sin(clock * 0.07f + nh.y * 6.2831853f) * cell * 0.10f;
+                    float ndriftY = MathF.Cos(clock * 0.06f + nh.x * 6.2831853f) * cell * 0.10f;
+                    float nx = (nxCell + 0.16f + 0.68f * nh.x) * cell + ndriftX;
+                    float ny = (nyCell + 0.16f + 0.68f * nh.y) * cell + ndriftY;
+                    float nds = EdgeDistance(nx, ny);
+                    if (nds < 0 || nds > limit) continue;
+                    float dx = nx - sx, dy = ny - sy;
+                    float len = MathF.Sqrt(dx * dx + dy * dy);
+                    if (len > cell * 1.50f) continue;
+                    var linkCol = col.Lerp(white, 0.35f).Srgb;
+                    links.Add(new LinkSprite
+                    {
+                        X1 = sx, Y1 = sy, X2 = nx, Y2 = ny,
+                        AlphaBase = (1f - len / (cell * 1.50f)) * fade * (0.28f + 0.26f * f.Pulse + 0.10f * f.Level),
+                        R = linkCol.X, G = linkCol.Y, B = linkCol.Z,
+                    });
+                }
+            }
+        }
     }
 
     void PrepareRows(LightFrame f)
@@ -277,9 +403,189 @@ sealed class RimRaster
         });
     }
 
+    static unsafe void AddPixel(uint* dst, int idx, float r, float g, float b, float a)
+    {
+        uint v = dst[idx];
+        float curA = (v >> 24) & 255, curR = (v >> 16) & 255, curG = (v >> 8) & 255, curB = v & 255;
+        float na = MathF.Min(255f, curA + a * 255f);
+        float nr = MathF.Min(na, curR + r * 255f);
+        float ng = MathF.Min(na, curG + g * 255f);
+        float nb = MathF.Min(na, curB + b * 255f);
+        uint A = (uint)Math.Clamp((int)MathF.Round(na), 0, 255);
+        uint R = (uint)Math.Clamp((int)MathF.Round(nr), 0, 255);
+        uint G = (uint)Math.Clamp((int)MathF.Round(ng), 0, 255);
+        uint B = (uint)Math.Clamp((int)MathF.Round(nb), 0, 255);
+        if (R > A) R = A;
+        if (G > A) G = A;
+        if (B > A) B = A;
+        dst[idx] = (A << 24) | (R << 16) | (G << 8) | B;
+    }
+
+    unsafe void RenderConstellation(int s, IntPtr destination)
+    {
+        var (sx0, sy0, width, height) = Strips[s];
+        uint* dst = (uint*)destination;
+        var pIdx = pIndex[s]; var rIdx = rowIndex[s];
+        var lut = cLut;
+        if (lut.Length == 0) return;
+        float drive = cDrive;
+        float rimScale = MathF.Max(thickness0 * 0.075f, 1f);
+        float nebScale = MathF.Max(thickness0 * 0.62f, 1f);
+        float veilReach = MathF.Max(cReach * 1.55f, 1f);
+        float shootHead = Frac(cTravel);
+        var shootCol = LutAt(lut, Frac(cTravel + 0.12f)).Lerp(new OKLab(1, 0, 0), 0.68f).Srgb;
+        float shootBase = 0.30f + 0.70f * cAccent;
+        float rimK = 0.16f + 0.10f * cPulse;
+        float rimA = 0.10f + 0.08f * cPulse;
+        float nebK = 0.030f + 0.045f * cPulse;
+        float veilK = 0.36f * MathF.Min(1f, cIntensity);
+        int parts = Math.Clamp(Environment.ProcessorCount, 1, 8);
+        Parallel.For(0, parts, part =>
+        {
+            int r0 = height * part / parts, r1 = height * (part + 1) / parts;
+            for (int j = r0; j < r1; j++)
+            {
+                int k = j * width;
+                for (int i = 0; i < width; i++, k++)
+                {
+                    float d = rIdx[k] + 0.5f;
+                    float pos = (pIdx[k] + 0.5f) / perimeter;
+                    float rim = MathF.Exp(-d / rimScale);
+                    float shootRaw = Streak(pos, shootHead, 0.052f) * shootBase;
+                    float veil = veilK * (1f - Smooth(0f, veilReach, d)) * (1f - Smooth(Depth * 0.88f, Depth, d));
+                    var rimCol = LutAt(lut, pos + cPhase).Srgb;
+                    var nebCol = LutAt(lut, pos + cPhase * 0.5f).Srgb;
+                    float nebF = nebK * MathF.Exp(-d / nebScale);
+                    float r = nebCol.X * nebF + rimCol.X * rim * rimK + shootCol.X * shootRaw * 0.85f + 0.010f * veil;
+                    float g = nebCol.Y * nebF + rimCol.Y * rim * rimK + shootCol.Y * shootRaw * 0.85f + 0.012f * veil;
+                    float b = nebCol.Z * nebF + rimCol.Z * rim * rimK + shootCol.Z * shootRaw * 0.85f + 0.030f * veil;
+                    float a = Math.Clamp((rim * rimA + shootRaw * 0.80f + 0.012f) * drive + veil, 0f, 1f);
+                    r = Math.Clamp(r * drive, 0f, a);
+                    g = Math.Clamp(g * drive, 0f, a);
+                    b = Math.Clamp(b * drive, 0f, a);
+                    uint A = (uint)Math.Clamp((int)MathF.Round(a * 255f), 0, 255);
+                    uint R = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(r * 255f), 0, 255));
+                    uint G = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(g * 255f), 0, 255));
+                    uint B = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(b * 255f), 0, 255));
+                    dst[k] = (A << 24) | (R << 16) | (G << 8) | B;
+                }
+            }
+        });
+        if (drive <= 0.0005f) return;
+        float lineW = MathF.Max(1f, thickness0 * 0.009f);
+        foreach (var link in links)
+        {
+            if (link.AlphaBase <= 0.001f) continue;
+            int x0 = Math.Max(sx0, (int)MathF.Floor(MathF.Min(link.X1, link.X2) - lineW * 3f - 1f));
+            int x1 = Math.Min(sx0 + width - 1, (int)MathF.Ceiling(MathF.Max(link.X1, link.X2) + lineW * 3f + 1f));
+            int y0 = Math.Max(sy0, (int)MathF.Floor(MathF.Min(link.Y1, link.Y2) - lineW * 3f - 1f));
+            int y1 = Math.Min(sy0 + height - 1, (int)MathF.Ceiling(MathF.Max(link.Y1, link.Y2) + lineW * 3f + 1f));
+            for (int py = y0; py <= y1; py++)
+            {
+                int row = (py - sy0) * width;
+                for (int px = x0; px <= x1; px++)
+                {
+                    float ld = SegmentDistance(px + 0.5f, py + 0.5f, link.X1, link.Y1, link.X2, link.Y2);
+                    float line = MathF.Exp(-(ld * ld) / MathF.Max(lineW * lineW, 1e-3f));
+                    if (line < 0.002f) continue;
+                    float la = line * link.AlphaBase;
+                    AddPixel(dst, row + (px - sx0), link.R * la * drive, link.G * la * drive, link.B * la * drive, la * 0.55f * drive);
+                }
+            }
+        }
+        foreach (var star in stars)
+        {
+            if (star.Weight <= 0.001f) continue;
+            float rad = star.Radius;
+            int x0 = Math.Max(sx0, (int)MathF.Floor(star.X - rad * 3f));
+            int x1 = Math.Min(sx0 + width - 1, (int)MathF.Ceiling(star.X + rad * 3f));
+            int y0 = Math.Max(sy0, (int)MathF.Floor(star.Y - rad * 3f));
+            int y1 = Math.Min(sy0 + height - 1, (int)MathF.Ceiling(star.Y + rad * 3f));
+            float r2 = MathF.Max(rad * rad, 1e-3f);
+            bool anchored = star.Anchor > 0.01f;
+            for (int py = y0; py <= y1; py++)
+            {
+                int row = (py - sy0) * width;
+                for (int px = x0; px <= x1; px++)
+                {
+                    float dx = px + 0.5f - star.X, dy = py + 0.5f - star.Y;
+                    float d2 = dx * dx + dy * dy;
+                    float core = MathF.Exp(-d2 / r2);
+                    float halo = MathF.Exp(-d2 / (r2 * 4f));
+                    float sa = (core * 0.95f + halo * 0.32f) * star.Weight;
+                    if (anchored)
+                    {
+                        float gx = MathF.Exp(-MathF.Abs(dx) / MathF.Max(rad * 0.7f, 1f)) * MathF.Exp(-MathF.Abs(dy) / MathF.Max(rad * 6f, 1f));
+                        float gy = MathF.Exp(-MathF.Abs(dy) / MathF.Max(rad * 0.7f, 1f)) * MathF.Exp(-MathF.Abs(dx) / MathF.Max(rad * 6f, 1f));
+                        sa += (gx + gy) * 0.18f * star.Anchor * star.Weight;
+                    }
+                    if (sa < 0.002f) continue;
+                    AddPixel(dst, row + (px - sx0), star.R * sa * drive, star.G * sa * drive, star.B * sa * drive, sa * 0.82f * drive);
+                }
+            }
+        }
+    }
+
+    static uint MixChannel(uint c00, uint c10, uint c01, uint c11, float w00, float w10, float w01, float w11, int shift)
+    {
+        float v = ((c00 >> shift) & 255u) * w00 + ((c10 >> shift) & 255u) * w10
+                + ((c01 >> shift) & 255u) * w01 + ((c11 >> shift) & 255u) * w11;
+        return (uint)Math.Clamp((int)MathF.Round(v), 0, 255);
+    }
+
+    /// Scales a rendered strip bitmap (premultiplied BGRA) into a differently sized destination,
+    /// used when the chosen Resolution preset renders at fewer or more pixels than the display.
+    public static unsafe void ScaleInto(IntPtr source, int sw, int sh, IntPtr destination, int dw, int dh)
+    {
+        if (sw == dw && sh == dh)
+        {
+            Buffer.MemoryCopy((void*)source, (void*)destination, (long)dw * dh * 4, (long)sw * sh * 4);
+            return;
+        }
+        uint* src = (uint*)source;
+        uint* dst = (uint*)destination;
+        float scaleX = (float)sw / dw, scaleY = (float)sh / dh;
+        int parts = Math.Clamp(Environment.ProcessorCount, 1, 8);
+        Parallel.For(0, parts, part =>
+        {
+            int y0 = dh * part / parts, y1 = dh * (part + 1) / parts;
+            for (int y = y0; y < y1; y++)
+            {
+                float fy = (y + 0.5f) * scaleY - 0.5f;
+                int sy0 = (int)MathF.Floor(fy);
+                float ty = fy - sy0;
+                int sy1 = Math.Clamp(sy0 + 1, 0, sh - 1);
+                sy0 = Math.Clamp(sy0, 0, sh - 1);
+                int row = y * dw, srcRow0 = sy0 * sw, srcRow1 = sy1 * sw;
+                float iy = 1f - ty;
+                for (int x = 0; x < dw; x++)
+                {
+                    float fx = (x + 0.5f) * scaleX - 0.5f;
+                    int sx0 = (int)MathF.Floor(fx);
+                    float tx = fx - sx0;
+                    int sx1 = Math.Clamp(sx0 + 1, 0, sw - 1);
+                    sx0 = Math.Clamp(sx0, 0, sw - 1);
+                    float ix = 1f - tx;
+                    uint c00 = src[srcRow0 + sx0], c10 = src[srcRow0 + sx1];
+                    uint c01 = src[srcRow1 + sx0], c11 = src[srcRow1 + sx1];
+                    float w00 = ix * iy, w10 = tx * iy, w01 = ix * ty, w11 = tx * ty;
+                    uint A = MixChannel(c00, c10, c01, c11, w00, w10, w01, w11, 24);
+                    uint R = MixChannel(c00, c10, c01, c11, w00, w10, w01, w11, 16);
+                    uint G = MixChannel(c00, c10, c01, c11, w00, w10, w01, w11, 8);
+                    uint B = MixChannel(c00, c10, c01, c11, w00, w10, w01, w11, 0);
+                    if (R > A) R = A;
+                    if (G > A) G = A;
+                    if (B > A) B = A;
+                    dst[row + x] = (A << 24) | (R << 16) | (G << 8) | B;
+                }
+            }
+        });
+    }
+
     /// Fills strip `s` (row-major, `Strips[s].w` pixels per row) with premultiplied BGRA.
     public unsafe void Render(int s, IntPtr destination)
     {
+        if (constellation) { RenderConstellation(s, destination); return; }
         var (_, _, width, height) = Strips[s];
         int rows = maxRow;
         var tb = tube; var nr = near; var hb = hazeBloom;

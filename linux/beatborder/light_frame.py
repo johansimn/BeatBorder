@@ -26,6 +26,7 @@ class LightFrame:
     eq: List[float] = field(default_factory=lambda: [0.0] * 24)
     quality: int = 1
     lumn: bool = False
+    constellation: bool = False
 
     def clone(self) -> "LightFrame":
         f = LightFrame(**{**self.__dict__})

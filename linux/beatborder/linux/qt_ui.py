@@ -12,23 +12,28 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Callable, List, Optional
 
 from PyQt6.QtCore import QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QLinearGradient, QPainter, QPixmap
 from PyQt6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QFormLayout, QFrame,
-    QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMenu, QProgressBar, QPushButton,
-    QScrollArea, QSizePolicy, QSlider, QStyle, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QFileDialog, QFormLayout,
+    QFrame, QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar,
+    QPushButton, QScrollArea, QSizePolicy, QSlider, QStyle, QSystemTrayIcon, QVBoxLayout,
+    QWidget,
 )
 
 from .. import palette as palette_mod
+from .. import theme as theme_mod
+from .. import updater as updater_mod
 from ..applog import ensure_log_dir, log
 from ..color import rgb_bytes, to_hex
 from ..menu_model import MenuEntry, build_menu
 from ..settings import (
-    AnimationMode, ColorSource, ColorStyle, DisplayScope, MusicSource, Quality, SettingsData,
+    AnimationMode, ColorSource, ColorStyle, DisplayScope, FrameRateLimit, MusicSource, Quality,
+    RenderResolution, SettingsData,
 )
 
 APP_NAME = "BeatBorder"
@@ -43,6 +48,9 @@ class QtBridge(QObject):
     changed = pyqtSignal()
     artworkChanged = pyqtSignal()
     dispatch = pyqtSignal(object)
+    checkUpdatesRequested = pyqtSignal()
+    exportThemeRequested = pyqtSignal()
+    importThemeRequested = pyqtSignal()
 
 
 def _swatch_pixmap(colors, width: int = 26, height: int = 12) -> QPixmap:
@@ -273,12 +281,6 @@ class SettingsWindow(QMainWindow):
         self.eq = self._check("Equalizer edges", "equalizer")
         g.layout().addWidget(self.moving)
         g.layout().addWidget(self.eq)
-        self.quality = self._combo("Quality", "quality",
-                                   [(Quality.title(q), q) for q in Quality.ALL])
-        self._quality_note = QLabel("")
-        g.layout().addWidget(self._quality_note)
-        self._quality_note.setStyleSheet("color:#8f93a3;font-size:11px;")
-        self._quality_note.setWordWrap(True)
 
         # Beat
         g = self._group("Beat")
@@ -304,6 +306,23 @@ class SettingsWindow(QMainWindow):
         g.layout().addWidget(self._status)
         self._status.setStyleSheet("color:#8f93a3;font-size:11px;")
 
+        # Performance
+        g = self._group("Performance")
+        self.quality = self._combo("Quality", "quality",
+                                   [(Quality.title(q), q) for q in Quality.ALL])
+        self._quality_note = QLabel("")
+        g.layout().addWidget(self._quality_note)
+        self._quality_note.setStyleSheet("color:#8f93a3;font-size:11px;")
+        self._quality_note.setWordWrap(True)
+        self.frame_rate = self._combo("Frame rate", "frameRateLimit",
+                                      [(FrameRateLimit.title(k), k) for k in FrameRateLimit.ALL])
+        self.resolution = self._combo("Resolution", "resolution",
+                                      [(RenderResolution.title(r), r) for r in RenderResolution.ALL])
+        self._performance_note = QLabel("")
+        g.layout().addWidget(self._performance_note)
+        self._performance_note.setStyleSheet("color:#8f93a3;font-size:11px;")
+        self._performance_note.setWordWrap(True)
+
         # Displays
         g = self._group("Displays")
         self.displays = self._combo("Show on", "displays",
@@ -323,6 +342,25 @@ class SettingsWindow(QMainWindow):
         note.setStyleSheet("color:#8f93a3;font-size:11px;")
         note.setWordWrap(True)
         g.layout().addWidget(note)
+
+        # Updates and themes
+        g = self._group("Updates")
+        self.auto_update = self._check("Check for updates automatically", "autoCheckUpdates")
+        update_buttons = QHBoxLayout()
+        self.check_updates_btn = QPushButton("Check for Updates\u2026")
+        self.check_updates_btn.clicked.connect(self.bridge.checkUpdatesRequested.emit)
+        self.export_theme_btn = QPushButton("Export Theme\u2026")
+        self.export_theme_btn.clicked.connect(self.bridge.exportThemeRequested.emit)
+        self.import_theme_btn = QPushButton("Import Theme\u2026")
+        self.import_theme_btn.clicked.connect(self.bridge.importThemeRequested.emit)
+        update_buttons.addWidget(self.check_updates_btn)
+        update_buttons.addWidget(self.export_theme_btn)
+        update_buttons.addWidget(self.import_theme_btn)
+        g.layout().addLayout(update_buttons)
+        update_note = QLabel("Updates come from GitHub. In a git checkout, Check for Updates can pull the latest main; otherwise it opens the release page. Themes use the shared .beatborder.json format.")
+        update_note.setStyleSheet("color:#8f93a3;font-size:11px;")
+        update_note.setWordWrap(True)
+        g.layout().addWidget(update_note)
         root.addStretch(1)
 
         bridge.changed.connect(self.refresh)
@@ -424,16 +462,20 @@ class SettingsWindow(QMainWindow):
             self.white_accents.setChecked(s.whiteCoverAccents)
             self.custom_row.setVisible(s.colorSource == ColorSource.CUSTOM)
             lumn = s.mode == AnimationMode.LUMN
-            self.moving.setEnabled(not lumn)
-            self.eq.setEnabled(not lumn)
+            neon = s.mode not in (AnimationMode.LUMN, AnimationMode.CONSTELLATION)
+            self.moving.setEnabled(neon)
+            self.eq.setEnabled(neon)
             self.width_row.label.setText("Thickness" if lumn else "Width")
             self._mode_note.setText(AnimationMode.subtitle(s.mode))
             self._color_style_note.setText(ColorStyle.subtitle(s.colorStyle))
             self._quality_note.setText({
-                Quality.LOW: "Half resolution, 30 fps with music. Easiest on the battery.",
-                Quality.NORMAL: "Full resolution, 60 fps with music.",
-                Quality.EXTREME: "120 fps with music where the display allows it, fastest beat detection.",
+                Quality.LOW: "Half-resolution glow and lighter analysis. Easiest on the battery.",
+                Quality.NORMAL: "Full-resolution glow with balanced beat analysis.",
+                Quality.EXTREME: "Fullest glow quality and fastest beat detection.",
             }.get(s.quality, ""))
+            self._performance_note.setText(
+                "%s \u00b7 %s. Infinite follows your display's refresh rate; fixed presets cap it."
+                % (FrameRateLimit.title(s.frameRateLimit), RenderResolution.title(s.resolution)))
             self._latency.setText("BeatBorder applies a short capture delay and follows your active audio output. Use Beat Timing to move the flash earlier or later for Bluetooth speakers or headphones.")
             self.timing.slider.setEnabled(True)
             self.timing_reset.setEnabled(abs(s.syncOffset) > 0.01)
@@ -540,7 +582,8 @@ class WelcomeWindow(QMainWindow):
         status.setText("Media controls work: %s \u2014 %s" % (t.title, t.artist) if t else "Connected. Press play in Spotify or another MPRIS player.")
 
     def _check_audio(self, status: QLabel) -> None:
-        if self.controller.store.current.mode not in (AnimationMode.MUSIC_SYNC, AnimationMode.LUMN):
+        if self.controller.store.current.mode not in (
+                AnimationMode.MUSIC_SYNC, AnimationMode.CONSTELLATION, AnimationMode.LUMN):
             self.controller.set_value("mode", AnimationMode.MUSIC_SYNC)
         self.controller.audio.start()
         status.setText(self.controller.audio.status)
@@ -708,14 +751,19 @@ QMenu::separator { height: 1px; background: #333747; margin: 4px 8px; }
 
 
 class BeatBorderQtRuntime(QObject):
-    def __init__(self, controller, app: QApplication) -> None:
+    def __init__(self, controller, app: QApplication, auto_check: bool = True) -> None:
         super().__init__()
         self.controller = controller
         self.app = app
         self.store = controller.store
+        self._alive = True
+        self._update_busy = False
         self.bridge = QtBridge()
         self.bridge.changed.connect(self._refresh)
         self.bridge.dispatch.connect(lambda fn: fn())
+        self.bridge.checkUpdatesRequested.connect(self._check_updates_interactive)
+        self.bridge.exportThemeRequested.connect(self._export_theme)
+        self.bridge.importThemeRequested.connect(self._import_theme)
         controller.add_listener(self.bridge.changed.emit)
         controller.add_artwork_listener(self.bridge.artworkChanged.emit)
         controller.player._dispatch = self.bridge.dispatch.emit
@@ -748,6 +796,9 @@ class BeatBorderQtRuntime(QObject):
         elif not QSystemTrayIcon.isSystemTrayAvailable():
             self.settings_window.show()
         self.bridge.artworkChanged.connect(self.mini_player.refresh)
+        headless = os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
+        if auto_check and not headless and self.store.current.autoCheckUpdates:
+            QTimer.singleShot(2500, self._auto_update_check)
 
     def _show_welcome(self) -> None:
         if self.welcome_window is None:
@@ -844,8 +895,130 @@ class BeatBorderQtRuntime(QObject):
 
     def _album_regions(self):
         s = self.store.current
-        raw = self.controller.player.album_vibrant if s.colorStyle == ColorStyle.VIBRANT else self.controller.player.album_true_match
+        if s.colorStyle == ColorStyle.VIBRANT:
+            raw = self.controller.player.album_vibrant
+        elif s.colorStyle == ColorStyle.TRUE_NEUTRALS:
+            raw = self.controller.player.album_true_neutrals
+        else:
+            raw = self.controller.player.album_true_match
         return palette_mod.accent_palette(raw, s.whiteCoverAccents)
+
+    # ------------------------------------------------------- updates and themes
+
+    def _auto_update_check(self) -> None:
+        if not self._alive or not self.store.current.autoCheckUpdates:
+            return
+        if not updater_mod.is_due_for_auto_check():
+            return
+        updater_mod.mark_checked()
+        self._start_update_check(automatic=True)
+
+    def _check_updates_interactive(self) -> None:
+        self._start_update_check(automatic=False)
+
+    def _start_update_check(self, automatic: bool) -> None:
+        if self._update_busy:
+            return
+        self._update_busy = True
+
+        def work() -> None:
+            info = None
+            error = None
+            try:
+                info = updater_mod.check_for_update(self.store,
+                                                    repo_dir=updater_mod.find_repo_dir())
+            except Exception as exc:
+                error = exc
+                updater_mod.log_auto_check_error(exc)
+
+            def finish() -> None:
+                self._update_busy = False
+                if not self._alive:
+                    return
+                self._handle_update_result(info, error, automatic)
+
+            self.bridge.dispatch.emit(finish)
+
+        threading.Thread(target=work, daemon=True, name="BeatBorderUpdateCheck").start()
+
+    def _handle_update_result(self, info, error, automatic: bool) -> None:
+        parent = self.settings_window
+        if error is not None:
+            if not automatic:
+                QMessageBox.warning(parent, "BeatBorder Updates",
+                                    "Couldn't check for updates.\n\n%s" % error)
+            return
+        if info is None or not info.available:
+            if not automatic:
+                QMessageBox.information(
+                    parent, "BeatBorder Updates",
+                    info.message if info is not None
+                    else "BeatBorder %s is up to date." % updater_mod.current_version())
+            return
+        if automatic:
+            if hasattr(self, "tray"):
+                try:
+                    self.tray.showMessage("BeatBorder Updates", info.message,
+                                          QSystemTrayIcon.MessageIcon.Information, 6000)
+                except Exception:
+                    pass
+            return
+        notes = (info.notes or "").strip()
+        if len(notes) > 700:
+            notes = notes[:700].rstrip() + "\u2026"
+        if info.kind == "git" and info.can_install:
+            text = ("New BeatBorder changes are available on GitHub main.\n\n%s\n\n"
+                    "Update now? BeatBorder will pull the latest changes; restart it afterwards." % notes)
+            answer = QMessageBox.question(
+                parent, "BeatBorder Updates", text,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            ok, message = updater_mod.install_git_update()
+            if ok:
+                QMessageBox.information(parent, "BeatBorder Updates", message)
+            else:
+                QMessageBox.warning(parent, "BeatBorder Updates", message)
+            return
+        text = ("BeatBorder %s is available.\n\n%s\n\nOpen GitHub to download it?"
+                % ((info.version or info.tag or "update"), notes or "A new version is ready."))
+        answer = QMessageBox.question(
+            parent, "BeatBorder Updates", text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes)
+        if answer == QMessageBox.StandardButton.Yes and info.url:
+            QDesktopServices.openUrl(QUrl(info.url))
+
+    def _export_theme(self) -> None:
+        parent = self.settings_window
+        suggested = os.path.join(os.path.expanduser("~"), "My BeatBorder.beatborder.json")
+        path, _selected = QFileDialog.getSaveFileName(
+            parent, "Export BeatBorder Theme", suggested,
+            "BeatBorder Theme (*.beatborder.json);;JSON (*.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".beatborder.json"
+        try:
+            theme_mod.export_file(path, self.store.current, "My BeatBorder")
+            QMessageBox.information(parent, "BeatBorder Themes", "Theme saved to:\n%s" % path)
+        except Exception as exc:
+            QMessageBox.warning(parent, "BeatBorder Themes",
+                                "Couldn't export the theme.\n\n%s" % exc)
+
+    def _import_theme(self) -> None:
+        parent = self.settings_window
+        path, _selected = QFileDialog.getOpenFileName(
+            parent, "Import BeatBorder Theme", os.path.expanduser("~"),
+            "BeatBorder Theme (*.beatborder.json);;JSON (*.json)")
+        if not path:
+            return
+        ok, message, _name = theme_mod.import_file(path, self.store)
+        if ok:
+            QMessageBox.information(parent, "BeatBorder Themes", message)
+        else:
+            QMessageBox.warning(parent, "BeatBorder Themes", message)
 
     def _handle(self, entry: MenuEntry) -> None:
         action = entry.action
@@ -873,6 +1046,12 @@ class BeatBorderQtRuntime(QObject):
             folder = ensure_log_dir()
             log("Opened log folder from tray menu")
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        elif action == "updates.check":
+            self._check_updates_interactive()
+        elif action == "theme.export":
+            self._export_theme()
+        elif action == "theme.import":
+            self._import_theme()
         elif action == "window.settings":
             self.settings_window.show()
             self.settings_window.raise_()
@@ -889,6 +1068,7 @@ class BeatBorderQtRuntime(QObject):
             self.controller.set_custom_color(slot, (color.redF(), color.greenF(), color.blueF()))
 
     def shutdown(self) -> None:
+        self._alive = False
         if self.overlay is not None:
             self.overlay.stop()
         self.controller.stop()

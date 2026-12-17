@@ -375,6 +375,23 @@ MainActor.assumeIsolated {
                 if nr.lumnFrames != 0 { fails.append("non-beat mode: Lumn look leaked into another mode") }
                 if !nr.flashes.isEmpty { fails.append("non-beat mode flashed \(nr.flashes.count) times") }
             }
+            // Frame-rate and resolution presets stay aligned with the other BeatBorder platforms.
+            if FrameRateLimit.allCases.map(\.rawValue) != ["30", "60", "75", "90", "100", "120", "144", "165", "180", "240", "360", "480", "infinite"] {
+                fails.append("frame-rate presets changed")
+            }
+            if RenderResolution.allCases.map(\.rawValue) != ["native", "360p", "480p", "720p", "1080p", "2k", "4k", "5k", "6k", "8k"] {
+                fails.append("resolution presets changed")
+            }
+            let hd = CGSize(width: 1920, height: 1080)
+            if abs(RenderResolution(rawValue: "4k")!.renderScale(logicalSize: hd, backing: 2, quality: .extreme) - 2) > 0.001 {
+                fails.append("4K resolution scale is not 2x on a 1080p Retina panel")
+            }
+            if abs(RenderResolution(rawValue: "8k")!.renderScale(logicalSize: hd, backing: 2, quality: .extreme) - 4) > 0.001 {
+                fails.append("8K resolution scale is not 4x on a 1080p Retina panel")
+            }
+            if RenderResolution(rawValue: "native")!.renderScale(logicalSize: hd, backing: 2, quality: .low) != 1 {
+                fails.append("Native resolution broke the Battery Saver half-resolution rule")
+            }
             print(fails.isEmpty ? "CHECK PASSED" : "CHECK FAILED:\n  " + fails.joined(separator: "\n  "))
             if !fails.isEmpty { exit(1) }
         }

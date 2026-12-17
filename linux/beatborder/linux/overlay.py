@@ -17,7 +17,7 @@ from PyQt6.QtGui import QGuiApplication, QImage, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from ..rim_raster import RimRaster
-from ..settings import AnimationMode, DisplayScope, Quality
+from ..settings import AnimationMode, DisplayScope, RenderResolution
 
 
 class _StripWindow(QWidget):
@@ -47,10 +47,12 @@ class _StripWindow(QWidget):
 
 
 class _MonitorRim:
-    def __init__(self, screen, raster: RimRaster, scale: float, origin: Tuple[int, int]) -> None:
+    def __init__(self, screen, raster: RimRaster, scale: float, origin: Tuple[int, int],
+                 refresh_rate: float = 60.0) -> None:
         self.screen = screen
         self.raster = raster
         self.scale = scale
+        self.refresh_rate = max(float(refresh_rate or 60.0), 30.0)
         self.widgets: List[_StripWindow] = []
         ox, oy = origin
         for (x, y, w, h) in raster.strips:
@@ -163,18 +165,27 @@ class QtOverlayRenderer:
                 continue
             geo = screen.geometry()
             dpr = max(1.0, float(screen.devicePixelRatio()))
-            render_scale = 1.0 if s.quality == Quality.LOW else dpr
+            render_scale = RenderResolution.render_scale(
+                s.resolution, geo.width(), geo.height(), dpr, s.quality)
             w = max(4, int(round(geo.width() * render_scale)))
             h = max(4, int(round(geo.height() * render_scale)))
             try:
                 raster = RimRaster(w, h, render_scale, float(s.thickness), s.mode)
-                self._monitors.append(_MonitorRim(screen, raster, render_scale, (geo.x(), geo.y())))
+                refresh = float(screen.refreshRate() or 60.0)
+                self._monitors.append(_MonitorRim(screen, raster, render_scale,
+                                                  (geo.x(), geo.y()), refresh))
             except Exception:
                 continue
-        self._last_layout_key = (s.displays, s.quality)
+        self._last_layout_key = (s.displays, s.quality, s.resolution)
         if not self._last_visible:
             for m in self._monitors:
                 m.show(False)
+
+    def _panel_rate(self) -> float:
+        """Highest display refresh rate in use; Infinite is paced to this like the Mac/Windows apps."""
+        if not self._monitors:
+            return 60.0
+        return max(m.refresh_rate for m in self._monitors)
 
     def _tick(self) -> None:
         if not self._running:
@@ -183,7 +194,7 @@ class QtOverlayRenderer:
         wake_requested = self._wake_requested
         self._wake_requested = False
         s = self.store.current
-        layout_changed = self._layout_requested or self._last_layout_key != (s.displays, s.quality)
+        layout_changed = self._layout_requested or self._last_layout_key != (s.displays, s.quality, s.resolution)
         if layout_changed:
             self._layout()
         for m in self._monitors:
@@ -193,11 +204,14 @@ class QtOverlayRenderer:
                 self._layout()
                 break
         # Frames reach the glass about one refresh after now.
+        panel_rate = self._panel_rate()
         target_rate = self.engine.wanted_frame_rate
-        lead = 1.0 / max(target_rate, 30.0)
+        paced = min(target_rate, panel_rate) if target_rate > 0 else 30.0
+        lead = 1.0 / max(paced, 30.0)
         f = self.engine.frame(frame_start + lead)
         visible = bool(s.enabled or self.engine.master > 0)
-        rate = self.engine.wanted_frame_rate
+        wanted = self.engine.wanted_frame_rate
+        rate = min(wanted, panel_rate) if wanted > 0 else 0.0
         if visible:
             # A still/resting frame only needs repainting when something woke the overlay.
             if rate > 0 or wake_requested or layout_changed or not self._shown:

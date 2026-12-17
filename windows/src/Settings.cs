@@ -7,18 +7,221 @@ using System.Text.Json.Serialization;
 
 namespace BeatBorder;
 
-public enum AnimationMode { MusicSync, Lumn, Flow, Idle, Still }
+public enum AnimationMode { MusicSync, Constellation, Lumn, Flow, Idle, Still }
 public enum ColorStyle { TrueMatch, Vibrant, TrueNeutrals }
 public enum ColorSource { Album, Custom, Sunset, Ocean, Neon, Aurora, Mono, TrueWhite, TrueBlack }
 public enum Quality { Low, Normal, Extreme }
 public enum MusicSource { Automatic, Spotify, AppleMusic }
 public enum DisplayScope { All, Main }
 
+/// Frame-rate cap. Infinite leaves the rate to the display's own refresh rate. Values match the
+/// Mac and Linux apps ("30" ... "480", "infinite").
+public enum FrameRateLimit { Fps30, Fps60, Fps75, Fps90, Fps100, Fps120, Fps144, Fps165, Fps180, Fps240, Fps360, Fps480, Infinite }
+
+/// Glow texture resolution. Native follows the display's backing resolution; fixed presets scale
+/// the screen's long edge to the preset (supersampling when the preset is larger than the display).
+public enum RenderResolution { Native, P360, P480, P720, P1080, K2, K4, K5, K6, K8 }
+
+public static class FrameRateLimitExtensions
+{
+    public static string Key(this FrameRateLimit limit) => limit switch
+    {
+        FrameRateLimit.Fps30 => "30",
+        FrameRateLimit.Fps60 => "60",
+        FrameRateLimit.Fps75 => "75",
+        FrameRateLimit.Fps90 => "90",
+        FrameRateLimit.Fps100 => "100",
+        FrameRateLimit.Fps120 => "120",
+        FrameRateLimit.Fps144 => "144",
+        FrameRateLimit.Fps165 => "165",
+        FrameRateLimit.Fps180 => "180",
+        FrameRateLimit.Fps240 => "240",
+        FrameRateLimit.Fps360 => "360",
+        FrameRateLimit.Fps480 => "480",
+        _ => "infinite",
+    };
+
+    /// Fixed cap in frames per second, or null for no software cap.
+    public static float? Fps(this FrameRateLimit limit) =>
+        limit == FrameRateLimit.Infinite ? null : float.Parse(limit.Key(), System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string Title(this FrameRateLimit limit) => limit == FrameRateLimit.Infinite ? "Infinite" : limit.Key() + " fps";
+
+    public static bool TryParse(string? value, out FrameRateLimit limit)
+    {
+        limit = FrameRateLimit.Infinite;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var s = value.Trim().ToLowerInvariant();
+        if (s.StartsWith("fps", StringComparison.Ordinal)) s = s.Substring(3);
+        switch (s)
+        {
+            case "30": limit = FrameRateLimit.Fps30; return true;
+            case "60": limit = FrameRateLimit.Fps60; return true;
+            case "75": limit = FrameRateLimit.Fps75; return true;
+            case "90": limit = FrameRateLimit.Fps90; return true;
+            case "100": limit = FrameRateLimit.Fps100; return true;
+            case "120": limit = FrameRateLimit.Fps120; return true;
+            case "144": limit = FrameRateLimit.Fps144; return true;
+            case "165": limit = FrameRateLimit.Fps165; return true;
+            case "180": limit = FrameRateLimit.Fps180; return true;
+            case "240": limit = FrameRateLimit.Fps240; return true;
+            case "360": limit = FrameRateLimit.Fps360; return true;
+            case "480": limit = FrameRateLimit.Fps480; return true;
+            case "infinite":
+            case "inf":
+            case "uncapped":
+            case "max":
+                limit = FrameRateLimit.Infinite; return true;
+            default:
+                return Enum.TryParse(value.Trim(), true, out limit);
+        }
+    }
+}
+
+public static class RenderResolutionExtensions
+{
+    public static string Key(this RenderResolution resolution) => resolution switch
+    {
+        RenderResolution.Native => "native",
+        RenderResolution.P360 => "360p",
+        RenderResolution.P480 => "480p",
+        RenderResolution.P720 => "720p",
+        RenderResolution.P1080 => "1080p",
+        RenderResolution.K2 => "2k",
+        RenderResolution.K4 => "4k",
+        RenderResolution.K5 => "5k",
+        RenderResolution.K6 => "6k",
+        RenderResolution.K8 => "8k",
+        _ => "native",
+    };
+
+    public static string Title(this RenderResolution resolution) => resolution switch
+    {
+        RenderResolution.Native => "Display (Native)",
+        RenderResolution.P360 => "360p",
+        RenderResolution.P480 => "480p",
+        RenderResolution.P720 => "720p",
+        RenderResolution.P1080 => "1080p",
+        RenderResolution.K2 => "2K",
+        RenderResolution.K4 => "4K",
+        RenderResolution.K5 => "5K",
+        RenderResolution.K6 => "6K",
+        RenderResolution.K8 => "8K",
+        _ => "Display (Native)",
+    };
+
+    /// Landscape target size in pixels for fixed presets.
+    public static (int Width, int Height)? PixelSize(this RenderResolution resolution) => resolution switch
+    {
+        RenderResolution.P360 => (640, 360),
+        RenderResolution.P480 => (854, 480),
+        RenderResolution.P720 => (1280, 720),
+        RenderResolution.P1080 => (1920, 1080),
+        RenderResolution.K2 => (2560, 1440),
+        RenderResolution.K4 => (3840, 2160),
+        RenderResolution.K5 => (5120, 2880),
+        RenderResolution.K6 => (6016, 3384),
+        RenderResolution.K8 => (7680, 4320),
+        _ => null,
+    };
+
+    public static float? TargetLongEdge(this RenderResolution resolution)
+    {
+        var size = resolution.PixelSize();
+        return size is { } s ? Math.Max(s.Width, s.Height) : null;
+    }
+
+    /// Pixels per point for the glow texture on a display with `logicalWidth` × `logicalHeight`
+    /// points backed at `backing` pixels per point. Mirrors RenderResolution.renderScale on macOS.
+    public static float RenderScale(this RenderResolution resolution, float logicalWidth, float logicalHeight, float backing, Quality quality)
+    {
+        var target = resolution.TargetLongEdge();
+        if (target is null) return quality.RenderScale(backing);
+        float logical = MathF.Max(MathF.Max(logicalWidth, logicalHeight), 1f);
+        float baseScale = MathF.Max(backing, 1f);
+        float requested = target.Value / logical;
+        float maxScale = MathF.Max(baseScale * 4f, 4f);
+        return Math.Clamp(requested, 0.125f, maxScale);
+    }
+
+    public static bool TryParse(string? value, out RenderResolution resolution)
+    {
+        resolution = RenderResolution.Native;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "native":
+            case "display":
+            case "display (native)": resolution = RenderResolution.Native; return true;
+            case "360p":
+            case "360":
+            case "p360": resolution = RenderResolution.P360; return true;
+            case "480p":
+            case "480":
+            case "p480": resolution = RenderResolution.P480; return true;
+            case "720p":
+            case "720":
+            case "p720": resolution = RenderResolution.P720; return true;
+            case "1080p":
+            case "1080":
+            case "p1080": resolution = RenderResolution.P1080; return true;
+            case "2k":
+            case "1440p":
+            case "k2": resolution = RenderResolution.K2; return true;
+            case "4k":
+            case "2160p":
+            case "k4": resolution = RenderResolution.K4; return true;
+            case "5k":
+            case "k5": resolution = RenderResolution.K5; return true;
+            case "6k":
+            case "k6": resolution = RenderResolution.K6; return true;
+            case "8k":
+            case "4320p":
+            case "k8": resolution = RenderResolution.K8; return true;
+            default:
+                return Enum.TryParse(value.Trim(), true, out resolution);
+        }
+    }
+}
+
+public sealed class FrameRateLimitJsonConverter : JsonConverter<FrameRateLimit>
+{
+    public override FrameRateLimit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int n))
+        {
+            if (FrameRateLimitExtensions.TryParse(n.ToString(System.Globalization.CultureInfo.InvariantCulture), out var fromNumber)) return fromNumber;
+        }
+        else if (reader.TokenType == JsonTokenType.String)
+        {
+            if (FrameRateLimitExtensions.TryParse(reader.GetString(), out var fromString)) return fromString;
+        }
+        throw new JsonException("Unknown frameRateLimit value.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, FrameRateLimit value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Key());
+}
+
+public sealed class RenderResolutionJsonConverter : JsonConverter<RenderResolution>
+{
+    public override RenderResolution Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String && RenderResolutionExtensions.TryParse(reader.GetString(), out var resolution))
+            return resolution;
+        throw new JsonException("Unknown resolution value.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, RenderResolution value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Key());
+}
+
 static class Names
 {
     public static string Title(this AnimationMode m) => m switch
     {
         AnimationMode.MusicSync => "Music Sync",
+        AnimationMode.Constellation => "Constellation",
         AnimationMode.Lumn => "Lumn",
         AnimationMode.Flow => "Flow",
         AnimationMode.Idle => "Calm",
@@ -28,6 +231,7 @@ static class Names
     public static string Subtitle(this AnimationMode m) => m switch
     {
         AnimationMode.MusicSync => "Pulses with the beat of what's playing",
+        AnimationMode.Constellation => "Stars link and twinkle around the rim with the beat",
         AnimationMode.Lumn => "Wide, soft album-color wash that swells to the beat",
         AnimationMode.Flow => "Colors drift around the screen",
         AnimationMode.Idle => "Slow, gentle breathing",
@@ -35,19 +239,22 @@ static class Names
     };
 
     /// Modes that listen to the music for beats (and need audio access).
-    public static bool NeedsBeat(this AnimationMode m) => m == AnimationMode.MusicSync || m == AnimationMode.Lumn;
+    public static bool NeedsBeat(this AnimationMode m) =>
+        m == AnimationMode.MusicSync || m == AnimationMode.Constellation || m == AnimationMode.Lumn;
 
     /// Laps per second of the travelling lights.
     public static double TravelSpeed(this AnimationMode m) => m switch
     {
-        AnimationMode.MusicSync => 0.045, AnimationMode.Lumn => 0.40, AnimationMode.Flow => 0.07,
+        AnimationMode.MusicSync => 0.045, AnimationMode.Constellation => 0.075,
+        AnimationMode.Lumn => 0.40, AnimationMode.Flow => 0.07,
         AnimationMode.Idle => 0.02, _ => 0,
     };
 
     /// Revolutions of the colour gradient around the screen per second.
     public static double FlowSpeed(this AnimationMode m) => m switch
     {
-        AnimationMode.MusicSync => 0.035, AnimationMode.Lumn => 0.47, AnimationMode.Flow => 0.06,
+        AnimationMode.MusicSync => 0.035, AnimationMode.Constellation => 0.018,
+        AnimationMode.Lumn => 0.47, AnimationMode.Flow => 0.06,
         AnimationMode.Idle => 0.012, _ => 0,
     };
 
@@ -99,7 +306,10 @@ static class Names
         Quality.Low => "Battery Saver", Quality.Normal => "Balanced", _ => "Maximum",
     };
 
-    /// Frame rate while music drives the light (capped by the display's own refresh rate).
+    /// Pixels per point for the glow. The light is soft, so Low renders at 1x on high-DPI displays.
+    public static float RenderScale(this Quality q, float backing) => q == Quality.Low ? 1f : MathF.Max(backing, 1f);
+
+    /// Legacy frame rate for the quality preset (kept for callers and old tests).
     public static float MusicFrameRate(this Quality q) => q switch { Quality.Low => 30, Quality.Normal => 60, _ => 120 };
 
     /// Audio analysis hop in samples (detection latency is about one hop).
@@ -139,7 +349,17 @@ public sealed record SettingsData
     public bool HideFromCapture { get; set; } = false;
     public bool MovingLights { get; set; } = true;
     public bool Equalizer { get; set; } = true;
-    public Quality Quality { get; set; } = Quality.Normal;
+    public Quality Quality { get; set; } = Quality.Extreme;
+    /// Cap for the active frame rate. Infinite leaves it to the display's maximum refresh rate.
+    [JsonPropertyName("frameRateLimit")]
+    public FrameRateLimit FrameRateLimit { get; set; } = FrameRateLimit.Infinite;
+    /// Resolution of the glow textures: the display's native backing or a fixed preset.
+    [JsonPropertyName("resolution")]
+    public RenderResolution Resolution { get; set; } = RenderResolution.Native;
+    [JsonPropertyName("autoCheckUpdates")]
+    public bool AutoCheckUpdates { get; set; } = true;
+    [JsonPropertyName("miniPlayer")]
+    public bool MiniPlayer { get; set; } = false;
     public bool ReduceFlashing { get; set; } = false;
     public MusicSource MusicSource { get; set; } = MusicSource.Automatic;
     public bool WelcomeShown { get; set; } = false;
@@ -170,10 +390,11 @@ static class Settings
 
     static string FilePath => Path.Combine(Folder, "settings.json");
 
-    static readonly JsonSerializerOptions json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() },
+        PropertyNameCaseInsensitive = true,
+        Converters = { new FrameRateLimitJsonConverter(), new RenderResolutionJsonConverter(), new JsonStringEnumConverter() },
     };
 
     static SettingsData Load()
@@ -181,7 +402,7 @@ static class Settings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(FilePath), json) ?? new SettingsData();
+                return JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(FilePath), Json) ?? new SettingsData();
         }
         catch (Exception e) { Log.Write("Settings unreadable, using defaults: " + e.Message); }
         return new SettingsData();
@@ -198,7 +419,7 @@ static class Settings
             copy.Sensitivity = Math.Clamp(copy.Sensitivity, 0, 1);
             copy.SyncOffset = Math.Clamp(copy.SyncOffset, -100, 300);
             current = copy;
-            try { File.WriteAllText(FilePath, JsonSerializer.Serialize(copy, json)); }
+            try { File.WriteAllText(FilePath, JsonSerializer.Serialize(copy, Json)); }
             catch (Exception e) { Log.Write("Couldn't save settings: " + e.Message); }
         }
         Changed?.Invoke();
