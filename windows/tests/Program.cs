@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace BeatBorder;
 
@@ -56,6 +57,8 @@ static class Program
             TestRimRaster();
             TestBeatDetector();
             TestPatternPrediction();
+            TestSettingsPresetsAndTheme();
+            TestConstellation();
         }
         finally
         {
@@ -347,6 +350,115 @@ static class Program
         BeatState.Update(s => s.LastSoundTime = now + 2.0);
         var predicted = engine.Frame(now + 2.0);
         Check(predicted.Pulse > 0.1f, $"low-confidence repeating kicks predict the next flash (pulse {predicted.Pulse:0.###})");
+    }
+
+    static void TestSettingsPresetsAndTheme()
+    {
+        Check(Enum.GetValues<AnimationMode>().Length == 6, "six animation modes including Constellation");
+        Check(AnimationMode.Constellation.Title() == "Constellation", "Constellation title");
+        Check(AnimationMode.Constellation.Subtitle() == "Stars link and twinkle around the rim with the beat", "Constellation subtitle");
+        Check(AnimationMode.Constellation.NeedsBeat(), "Constellation needs beat");
+        Near(AnimationMode.Constellation.TravelSpeed(), 0.075, 1e-9, "Constellation travel speed");
+        Near(AnimationMode.Constellation.FlowSpeed(), 0.018, 1e-9, "Constellation flow speed");
+        Check(AnimationMode.Lumn.NeedsBeat() && !AnimationMode.Flow.NeedsBeat(), "needs-beat modes match Mac");
+
+        Check(FrameRateLimit.Fps30.Title() == "30 fps" && FrameRateLimit.Fps120.Title() == "120 fps"
+              && FrameRateLimit.Fps480.Title() == "480 fps", "frame rate preset titles");
+        Check(FrameRateLimit.Infinite.Title() == "Infinite" && FrameRateLimit.Infinite.Fps() == null, "Infinite has no software cap");
+        Near(FrameRateLimit.Fps144.Fps() ?? 0, 144, 1e-4, "144 fps preset");
+        Check(FrameRateLimitExtensions.TryParse("240", out var parsedFps) && parsedFps == FrameRateLimit.Fps240, "frame rate parses key");
+        Check(FrameRateLimitExtensions.TryParse("infinite", out var parsedInf) && parsedInf == FrameRateLimit.Infinite, "frame rate parses infinite");
+        Check(!FrameRateLimitExtensions.TryParse("nope", out _), "invalid frame rate rejected");
+
+        Check(Enum.GetValues<RenderResolution>().Length == 10, "ten resolution presets including native");
+        Check(RenderResolution.Native.Title() == "Display (Native)" && RenderResolution.K4.Title() == "4K" && RenderResolution.K8.Title() == "8K", "resolution titles");
+        var k2Size = RenderResolution.K2.PixelSize();
+        var k4Size = RenderResolution.K4.PixelSize();
+        var k6Size = RenderResolution.K6.PixelSize();
+        var k8Size = RenderResolution.K8.PixelSize();
+        Check(k2Size.HasValue && k2Size.Value == (2560, 1440) && k4Size.HasValue && k4Size.Value == (3840, 2160)
+              && k6Size.HasValue && k6Size.Value == (6016, 3384) && k8Size.HasValue && k8Size.Value == (7680, 4320), "resolution pixel sizes");
+        Near(RenderResolution.Native.RenderScale(1920, 1080, 2, Quality.Normal), 2, 1e-4, "Native resolution uses display backing");
+        Near(RenderResolution.Native.RenderScale(1920, 1080, 2, Quality.Low), 1, 1e-4, "Native Low quality caps at 1x");
+        Near(RenderResolution.K4.RenderScale(1920, 1080, 2, Quality.Extreme), 2, 1e-4, "4K preset scale on 1080p logical");
+        Near(RenderResolution.K8.RenderScale(1920, 1080, 2, Quality.Extreme), 4, 1e-4, "8K supersamples on a 4K backing display");
+        Near(RenderResolution.P360.RenderScale(3840, 2160, 2, Quality.Extreme), 640f / 3840f, 1e-4, "360p downsamples");
+        Near(RenderResolution.P360.RenderScale(7680, 4320, 2, Quality.Extreme), 0.125, 1e-5, "360p clamps at minimum scale");
+
+        var defaults = new SettingsData();
+        Check(defaults.Quality == Quality.Extreme, "fresh settings default to Maximum quality");
+        Check(defaults.FrameRateLimit == FrameRateLimit.Infinite, "fresh settings default to Infinite fps");
+        Check(defaults.Resolution == RenderResolution.Native, "fresh settings default to Native resolution");
+        Check(defaults.AutoCheckUpdates && !defaults.MiniPlayer, "fresh update and mini-player defaults");
+
+        var json = JsonSerializer.Serialize(new SettingsData { FrameRateLimit = FrameRateLimit.Fps144, Resolution = RenderResolution.K4 }, Settings.Json);
+        Check(json.Contains("\"frameRateLimit\": \"144\""), "settings JSON writes camelCase frameRateLimit key");
+        Check(json.Contains("\"resolution\": \"4k\""), "settings JSON writes resolution key");
+        var roundtrip = JsonSerializer.Deserialize<SettingsData>(json, Settings.Json);
+        Check(roundtrip != null && roundtrip.FrameRateLimit == FrameRateLimit.Fps144 && roundtrip.Resolution == RenderResolution.K4,
+              "settings JSON round-trips new presets");
+        var legacy = JsonSerializer.Deserialize<SettingsData>("{\"Mode\":\"Lumn\",\"Quality\":\"Normal\",\"Enabled\":true}", Settings.Json);
+        Check(legacy != null && legacy.Mode == AnimationMode.Lumn && legacy.Quality == Quality.Normal
+              && legacy.FrameRateLimit == FrameRateLimit.Infinite && legacy.Resolution == RenderResolution.Native,
+              "legacy settings JSON stays compatible");
+
+        var theme = ThemeIO.FromSettings(new SettingsData
+        {
+            Mode = AnimationMode.Constellation, ColorSource = ColorSource.Custom, ColorStyle = ColorStyle.TrueMatch,
+            FrameRateLimit = FrameRateLimit.Fps240, Resolution = RenderResolution.K8, Thickness = 90,
+        }, "Test Theme");
+        string themeJson = ThemeIO.ToJson(theme);
+        Check(themeJson.Contains("\"mode\": \"constellation\"") && themeJson.Contains("\"frameRateLimit\": \"240\"")
+              && themeJson.Contains("\"resolution\": \"8k\"") && themeJson.Contains("\"colorStyle\": \"trueMatch\""),
+              "theme JSON matches Mac schema keys");
+        var parsedTheme = ThemeIO.Parse(themeJson);
+        Check(parsedTheme.Version == 1 && parsedTheme.Name == "Test Theme" && parsedTheme.Mode == "constellation"
+              && parsedTheme.FrameRateLimit == "240" && parsedTheme.Resolution == "8k" && Math.Abs(parsedTheme.Thickness - 90) < 1e-6,
+              "theme JSON round-trips");
+    }
+
+    static void TestConstellation()
+    {
+        var lut = LumnRing(new List<OKLab> { Lab(0x8E3C81), Lab(0xE0A23C) }).ToArray();
+        var con = new RimRaster(320, 200, 1f, 20f, AnimationMode.Constellation);
+        LightFrame FrameCon(float pulse) => new()
+        {
+            Lut = lut, Intensity = 0.85f, Quality = 2, Lumn = false, Constellation = true,
+            Pulse = pulse, Level = 0.2f, Travel = 0.2f, Phase = 0.1f, Accent = 0.4f, ClockValue = 3.2f,
+        };
+        var c0 = RenderStats(con, FrameCon(0f));
+        var c1 = RenderStats(con, FrameCon(1f));
+        Check(c0.nonzero > 0 && c1.nonzero > 0, "Constellation strips render pixels");
+        Check(c0.premultiplied && c1.premultiplied, "Constellation pixels stay premultiplied");
+        Check(c1.alphaSum > c0.alphaSum, "Constellation beat brightens stars");
+        Check(con.Depth > new RimRaster(320, 200, 1f, 20f, AnimationMode.MusicSync).Depth, "Constellation strip depth covers star reach");
+        Check(con.Strips.All(s => s.w > 0 && s.h > 0 && s.x >= 0 && s.y >= 0 && s.x + s.w <= con.W && s.y + s.h <= con.H),
+              "Constellation strips stay inside the display");
+        var calmFrame = FrameCon(0f);
+        calmFrame.Pulse = 0f;
+        var pulseFrame = FrameCon(0f);
+        pulseFrame.Pulse = 1f;
+        Check(FlashGovernor.Luminance(pulseFrame) > FlashGovernor.Luminance(calmFrame), "Constellation luminance rises with pulse");
+
+        var oldMode = Settings.Current.Mode;
+        var oldLimit = Settings.Current.FrameRateLimit;
+        try
+        {
+            Settings.Update(s => { s.Mode = AnimationMode.Constellation; s.FrameRateLimit = FrameRateLimit.Fps60; });
+            BeatState.Reset();
+            BeatState.Update(s => s.LastSoundTime = 100.5);
+            var engine = new LightEngine();
+            _ = engine.Frame(100.0);
+            var frame = engine.Frame(100.2);
+            Check(frame.Constellation && !frame.Lumn, "LightEngine marks Constellation frames");
+            Check(engine.WantedFrameRate > 0 && engine.WantedFrameRate <= 60.01f, "FrameRateLimit caps active FPS");
+            Check(frame.EqAmount == 0, "Constellation does not use the equalizer");
+        }
+        finally
+        {
+            BeatState.Reset();
+            Settings.Update(s => { s.Mode = oldMode; s.FrameRateLimit = oldLimit; });
+        }
     }
 
     static void TestBeatDetector()

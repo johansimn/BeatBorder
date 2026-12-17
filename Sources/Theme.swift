@@ -13,7 +13,9 @@ struct BeatBorderTheme: Codable {
     var intensity = 0.85
     var thickness = 60.0
     var sensitivity = 0.6
-    var quality = Quality.normal.rawValue
+    var quality = Quality.extreme.rawValue
+    var frameRateLimit: String?
+    var resolution: String?
     var equalizer = true
     var movingLights = true
     var reduceFlashing = false
@@ -34,6 +36,8 @@ struct BeatBorderTheme: Codable {
         thickness = settings.thickness
         sensitivity = settings.sensitivity
         quality = settings.quality.rawValue
+        frameRateLimit = settings.frameRateLimit.rawValue
+        resolution = settings.resolution.rawValue
         equalizer = settings.equalizer
         movingLights = settings.movingLights
         reduceFlashing = settings.reduceFlashing
@@ -50,6 +54,8 @@ struct BeatBorderTheme: Codable {
         if let c = ColorSource(rawValue: colorSource) { settings.colorSource = c }
         if let c = ColorStyle(rawValue: colorStyle) { settings.colorStyle = c }
         if let q = Quality(rawValue: quality) { settings.quality = q }
+        if let raw = frameRateLimit, let f = FrameRateLimit(rawValue: raw) { settings.frameRateLimit = f }
+        if let raw = resolution, let r = RenderResolution(rawValue: raw) { settings.resolution = r }
         settings.intensity = min(max(intensity, 0.2), 1.5)
         settings.thickness = min(max(thickness, 20), 500)
         settings.sensitivity = min(max(sensitivity, 0), 1)

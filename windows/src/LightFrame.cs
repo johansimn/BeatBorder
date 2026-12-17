@@ -22,6 +22,7 @@ sealed class LightFrame
     public float[] Eq = new float[24];
     public int Quality;
     public bool Lumn;
+    public bool Constellation;
 
     public LightFrame Clone()
     {

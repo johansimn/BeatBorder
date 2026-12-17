@@ -121,6 +121,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             })
         }
         menu.addItem(.separator())
+        menu.addItem(action("Check for Updates…") { Updater.shared.checkForUpdates(manual: true) })
         menu.addItem(action("Settings…", key: ",") { [weak self] in self?.openSettings() })
         let quit = NSMenuItem(title: "Quit BeatBorder", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)

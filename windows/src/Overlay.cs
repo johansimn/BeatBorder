@@ -22,6 +22,8 @@ sealed class OverlayRenderer : IDisposable
     bool shown;
     bool captureHidden;
     double lastTopmost;
+    RenderResolution? laidOutResolution;
+    Quality? laidOutQuality;
 
     public OverlayRenderer(LightEngine engine)
     {
@@ -70,7 +72,11 @@ sealed class OverlayRenderer : IDisposable
             double frameStart = Clock.Now;
             Pump();
             var s = Settings.Current;
-            if (layoutRequested) { layoutRequested = false; Layout(s); }
+            if (layoutRequested || s.Resolution != laidOutResolution || s.Quality != laidOutQuality)
+            {
+                layoutRequested = false;
+                Layout(s);
+            }
 
             // Frames reach the glass about a refresh after now.
             var f = engine.Frame(frameStart + 1.0 / 60);
@@ -110,10 +116,16 @@ sealed class OverlayRenderer : IDisposable
             }
             if (rate >= 55)
             {
-                // Pace to the compositor: returns after the next desktop composition.
+                // Pace to the compositor: DwmFlush returns after the next desktop composition.
+                // Infinite (1000) draws every refresh; a fixed cap skips extra refreshes until
+                // roughly half a target frame has passed, so 60 on 120 Hz stays 60.
                 if (Native.DwmFlush() < 0) Thread.Sleep(8);
-                // Balanced on a high-refresh display: every other refresh.
-                if (rate < 100 && Clock.Now - frameStart < 1.0 / 90) Native.DwmFlush();
+                if (rate < 900)
+                {
+                    double target = 1.0 / rate;
+                    int extra = 0;
+                    while (!stopping && extra < 3 && Clock.Now - frameStart < target * 0.55 && Native.DwmFlush() >= 0) extra++;
+                }
             }
             else
             {
@@ -154,6 +166,8 @@ sealed class OverlayRenderer : IDisposable
         foreach (var m in monitors) m.Dispose();
         monitors.Clear();
         shown = false;
+        laidOutResolution = s.Resolution;
+        laidOutQuality = s.Quality;
         var found = new List<(Native.RECT rect, bool primary, float scale)>();
         Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMon, _, _, _) =>
         {
@@ -171,8 +185,13 @@ sealed class OverlayRenderer : IDisposable
             if (s.Displays == DisplayScope.Main && !primary) continue;
             try
             {
-                var raster = new RimRaster(rect.Right - rect.Left, rect.Bottom - rect.Top, scale, (float)s.Thickness, s.Mode);
-                var m = new MonitorRim(rect.Left, rect.Top, raster);
+                int physW = Math.Max(4, rect.Right - rect.Left), physH = Math.Max(4, rect.Bottom - rect.Top);
+                float logicalW = physW / scale, logicalH = physH / scale;
+                float renderScale = s.Resolution.RenderScale(logicalW, logicalH, scale, s.Quality);
+                int renderW = Math.Max(4, (int)MathF.Round(logicalW * renderScale));
+                int renderH = Math.Max(4, (int)MathF.Round(logicalH * renderScale));
+                var raster = new RimRaster(renderW, renderH, renderScale, (float)s.Thickness, s.Mode);
+                var m = new MonitorRim(rect.Left, rect.Top, raster, physW, physH);
                 m.SetCaptureHidden(captureHidden);
                 monitors.Add(m);
             }
@@ -186,40 +205,60 @@ sealed class OverlayRenderer : IDisposable
     {
         public readonly RimRaster Raster;
         readonly int left, top;
-        readonly IntPtr[] hwnd = new IntPtr[4], memDC = new IntPtr[4], dib = new IntPtr[4], oldBitmap = new IntPtr[4], bits = new IntPtr[4];
+        readonly int[] winLeft = new int[4], winTop = new int[4], winW = new int[4], winH = new int[4];
+        readonly IntPtr[] hwnd = new IntPtr[4], memDC = new IntPtr[4], dib = new IntPtr[4], oldBitmap = new IntPtr[4], bits = new IntPtr[4], scratch = new IntPtr[4];
 
-        public MonitorRim(int left, int top, RimRaster raster)
+        public MonitorRim(int left, int top, RimRaster raster, int physW, int physH)
         {
             this.left = left; this.top = top; Raster = raster;
+            float fx = physW / (float)raster.W, fy = physH / (float)raster.H;
             for (int s = 0; s < 4; s++)
             {
                 var (x, y, w, h) = raster.Strips[s];
+                winLeft[s] = left + (int)MathF.Round(x * fx);
+                winTop[s] = top + (int)MathF.Round(y * fy);
+                int right = left + (int)MathF.Round((x + w) * fx);
+                int bottom = top + (int)MathF.Round((y + h) * fy);
+                winW[s] = Math.Max(1, right - winLeft[s]);
+                winH[s] = Math.Max(1, bottom - winTop[s]);
                 hwnd[s] = Native.CreateWindowEx(
                     Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE,
-                    ClassName, "BeatBorder", Native.WS_POPUP, left + x, top + y, w, h,
+                    ClassName, "BeatBorder", Native.WS_POPUP, winLeft[s], winTop[s], winW[s], winH[s],
                     IntPtr.Zero, IntPtr.Zero, Native.GetModuleHandle(null), IntPtr.Zero);
                 if (hwnd[s] == IntPtr.Zero) throw new InvalidOperationException("CreateWindowEx failed: " + Marshal.GetLastWin32Error());
+                // The layered window always covers the display's physical strip; when the chosen
+                // Resolution renders at another size, the raster draws into a scratch bitmap and
+                // ScaleInto resamples it into this physical DIB before UpdateLayeredWindow.
                 var bmi = new Native.BITMAPINFOHEADER
                 {
                     biSize = (uint)Marshal.SizeOf<Native.BITMAPINFOHEADER>(),
-                    biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32,
+                    biWidth = winW[s], biHeight = -winH[s], biPlanes = 1, biBitCount = 32,
                 };
                 memDC[s] = Native.CreateCompatibleDC(IntPtr.Zero);
                 dib[s] = Native.CreateDIBSection(memDC[s], ref bmi, 0, out bits[s], IntPtr.Zero, 0);
                 if (dib[s] == IntPtr.Zero) throw new InvalidOperationException("CreateDIBSection failed");
                 oldBitmap[s] = Native.SelectObject(memDC[s], dib[s]);
+                if (w != winW[s] || h != winH[s]) scratch[s] = Marshal.AllocHGlobal(checked(w * h * 4));
             }
         }
 
         public void Draw(LightFrame f, IntPtr screenDC)
         {
             Raster.Prepare(f);
-            for (int s = 0; s < 4; s++) Raster.Render(s, bits[s]);
             for (int s = 0; s < 4; s++)
             {
-                var (x, y, w, h) = Raster.Strips[s];
-                var dst = new Native.POINT { X = left + x, Y = top + y };
-                var size = new Native.SIZE { cx = w, cy = h };
+                var (_, _, w, h) = Raster.Strips[s];
+                if (scratch[s] != IntPtr.Zero)
+                {
+                    Raster.Render(s, scratch[s]);
+                    RimRaster.ScaleInto(scratch[s], w, h, bits[s], winW[s], winH[s]);
+                }
+                else Raster.Render(s, bits[s]);
+            }
+            for (int s = 0; s < 4; s++)
+            {
+                var dst = new Native.POINT { X = winLeft[s], Y = winTop[s] };
+                var size = new Native.SIZE { cx = winW[s], cy = winH[s] };
                 var src = new Native.POINT();
                 var blend = new Native.BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
                 Native.UpdateLayeredWindow(hwnd[s], screenDC, ref dst, ref size, memDC[s], ref src, 0, ref blend, Native.ULW_ALPHA);
@@ -253,6 +292,7 @@ sealed class OverlayRenderer : IDisposable
                     if (dib[s] != IntPtr.Zero) Native.DeleteObject(dib[s]);
                     Native.DeleteDC(memDC[s]);
                 }
+                if (scratch[s] != IntPtr.Zero) Marshal.FreeHGlobal(scratch[s]);
             }
         }
     }

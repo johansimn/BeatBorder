@@ -16,7 +16,7 @@ from .color import OKLab, RGB, _clamp, hex_rgb, linear, smoothstep
 from .light_frame import LightFrame
 from .palette import Region, fallback_palette, ring
 from . import settings as settings_module
-from .settings import AnimationMode, ColorStyle, Quality, SettingsData
+from .settings import AnimationMode, ColorStyle, FrameRateLimit, Quality, SettingsData
 
 LUT_SIZE = 256
 
@@ -35,6 +35,11 @@ class FlashGovernor:
 
     @staticmethod
     def luminance(f: LightFrame, k: float = 1.0, palette_luminance: float = 1.0) -> float:
+        if f.constellation:
+            # Sparse stars and thin links: estimate the brightest local star cluster.
+            star = 0.18 + 0.34 * f.pulse * k + 0.10 * f.level * k + 0.12 * f.drop * k
+            v = min(max(star, 0.0), 1.0) * 0.62
+            return linear(v) * palette_luminance
         if f.lumn:
             thr = 0.075 * (1 + 0.26 * f.pulse * k + 0.05 * f.level * k + 0.12 * f.drop * k)
             dl = 0.018
@@ -371,6 +376,7 @@ class LightEngine:
         punch_gain = min(punch / 0.3, 1.0)
         extreme = s.quality == Quality.EXTREME
         lumn = mode == AnimationMode.LUMN
+        constellation = mode == AnimationMode.CONSTELLATION
         pulse = 0.0
         accent = 0.0
         target_level = 0.0
@@ -440,7 +446,9 @@ class LightEngine:
                     accent = a[1] * math.exp(-(t - a[0]) / 0.11)
             target_level = 0.5 * beat.breath + 0.5 * beat.level * beat.level
 
-            if not lumn:
+            # Lumn's ambient wash and the Constellation star field do not use the 24-band
+            # equalizer; skip those 24 smoothed followers.
+            if not lumn and not constellation:
                 up = 1.0 - math.exp(-dt / (0.008 if extreme else 0.02))
                 down = 1.0 - math.exp(-dt / (0.09 if extreme else 0.14))
                 slow = 1.0 - math.exp(-dt / 0.25)
@@ -474,18 +482,18 @@ class LightEngine:
         target_level += (0.22 - target_level) * self._rest
         motion = 1.0 - self._rest
 
-        if not self.hearing_music or lumn:
+        if not self.hearing_music or lumn or constellation:
             fall = 1.0 - math.exp(-dt / 0.3)
             for i in range(24):
                 self._eq[i] -= self._eq[i] * fall
                 self._eq_slow[i] -= self._eq_slow[i] * fall
-            if lumn:
+            if lumn or constellation:
                 self._eq_amount = 0.0
             if not self.hearing_music:
                 self._music_since = -1.0
         self._drop *= math.exp(-dt / 1.2)
         sounding = self.hearing_music and now - beat.last_sound_time < 0.15
-        if not lumn:
+        if not lumn and not constellation:
             self._eq_amount += ((1.0 if s.equalizer and sounding else 0.0) - self._eq_amount) * (
                 1.0 - math.exp(-dt / (0.5 if sounding else 0.12)))
         if self._eq_amount < 0.001:
@@ -501,11 +509,17 @@ class LightEngine:
         if self._kick < 0.001:
             self._kick = 0.0
 
-        speed = 0.0 if self._reduce_motion else (AnimationMode.flow_speed(mode) + self._kick * (0.08 if lumn else 0.15)) * motion
+        speed = 0.0 if self._reduce_motion else (AnimationMode.flow_speed(mode) + self._kick * (0.08 if (lumn or constellation) else 0.15)) * motion
         self._phase = (self._phase + dt * speed) % 1.0
-        if lumn:
+        if lumn or constellation:
+            # Lumn has no comets, but its travelling glow lobes use travel. Constellation uses the
+            # same travel clock for its shooting star and star-field drift (plus the music clock for
+            # twinkle and drift, sped up by kicks).
             travel_speed = 0.0 if self._reduce_motion else (AnimationMode.travel_speed(mode) + self._kick * 0.20 + self._drop * 0.15) * motion
             self._travel = (self._travel + dt * travel_speed) % 1.0
+            if constellation:
+                star_rate = 0.0 if self._reduce_motion else (0.9 + self._kick * 1.4 + self._drop * 0.5) * motion
+                self._clock += dt * star_rate
         else:
             base_travel = (1.0 / self._tempo) / 48.0 if self._tempo > 0 else AnimationMode.travel_speed(mode)
             travel_speed = 0.0 if self._reduce_motion else (base_travel + self._kick * 0.5 + self._drop * 0.5) * motion
@@ -514,14 +528,15 @@ class LightEngine:
             flow_rate = ((1.0 / self._tempo) / 0.9 / 2.0) if (extreme and self._tempo > 0) else (1.0 + 1.8 * highs * self._eq_amount)
             if mode != AnimationMode.STILL and not self._reduce_motion:
                 self._clock += dt * flow_rate * motion
-        self._streaks += ((1.0 if s.movingLights and not lumn else 0.0) - self._streaks) * (1.0 - math.exp(-dt / 0.4))
+        streaks_target = 1.0 if (s.movingLights and not lumn and not constellation) else 0.0
+        self._streaks += (streaks_target - self._streaks) * (1.0 - math.exp(-dt / 0.4))
 
         if gentle:
             a = 1.0 - math.exp(-dt / 0.07)
             self._smoothed_pulse += (pulse - self._smoothed_pulse) * (a if pulse > self._smoothed_pulse else 1.0)
             pulse = self._smoothed_pulse
-        elif lumn:
-            # Lumn always breathes in over ~45 ms so the wide wash swells instead of flashing.
+        elif lumn or constellation:
+            # Lumn and Constellation breathe in over ~45 ms so beats swell rather than flash.
             a = 1.0 - math.exp(-dt / 0.045)
             self._smoothed_pulse += (pulse - self._smoothed_pulse) * (a if pulse > self._smoothed_pulse else 1.0)
             pulse = self._smoothed_pulse
@@ -541,22 +556,25 @@ class LightEngine:
             accent=accent,
             streaks=self._streaks,
             drop=self._drop,
-            eq_amount=0.0 if lumn else self._eq_amount * (1.0 if extreme else 0.5 + 0.5 * punch),
+            eq_amount=0.0 if (lumn or constellation) else self._eq_amount * (1.0 if extreme else 0.5 + 0.5 * punch),
             eq=list(self._eq),
             quality=Quality.level(s.quality),
             lumn=lumn,
+            constellation=constellation,
         )
         # Photosensitivity: never more than three flashes a second (WCAG 2.3.1).
         self._flash.limit(f, now, palette_lum, palette_red, gentle)
         self._frame = f
 
         fading = self._master != fade_target
-        max_rate = Quality.frame_rate(s.quality)
+        # Chosen cap; Infinite leaves it to the display (the overlay paces to the monitor).
+        limit_fps = FrameRateLimit.fps(s.frameRateLimit)
+        max_rate = 1000.0 if limit_fps is None else limit_fps
         breathing = not self.hearing_music and mode != AnimationMode.STILL and not self._reduce_motion and self._rest < 1
         settling = (self._eq_amount > 0.003 or self._kick > 0.003 or self._drop > 0.01 or f.pulse > 0.003
                     or f.accent > 0.003
                     or (not breathing and abs(self._level - target_level) > 0.003)
-                    or abs(self._streaks - (1.0 if s.movingLights and not lumn else 0.0)) > 0.003
+                    or abs(self._streaks - (1.0 if s.movingLights and not lumn and not constellation else 0.0)) > 0.003
                     or abs(self._color_step_target - self._color_step) > 0.001
                     or (0 < self._rest < 1))
         if (self.hearing_music or fading or colors_moving or settling or now < self._awake_until):

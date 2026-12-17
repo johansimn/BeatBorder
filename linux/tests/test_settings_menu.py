@@ -12,8 +12,8 @@ from beatborder.linux import audio, mpris
 from beatborder.linux.controller import BeatBorderController
 from beatborder.menu_model import build_menu, delay_label
 from beatborder.settings import (
-    AnimationMode, ColorSource, ColorStyle, DisplayScope, MusicSource, Quality, SettingsData,
-    SettingsStore,
+    AnimationMode, ColorSource, ColorStyle, DisplayScope, FrameRateLimit, MusicSource, Quality,
+    RenderResolution, SettingsData, SettingsStore,
 )
 
 
@@ -35,20 +35,27 @@ class SettingsParityTests(unittest.TestCase):
         self.assertAlmostEqual(d.syncOffset, 0.0)
         self.assertTrue(d.movingLights)
         self.assertTrue(d.equalizer)
-        self.assertEqual(d.quality, Quality.NORMAL)
+        self.assertEqual(d.quality, Quality.EXTREME)
+        self.assertEqual(d.frameRateLimit, FrameRateLimit.INFINITE)
+        self.assertEqual(d.resolution, RenderResolution.NATIVE)
+        self.assertTrue(d.autoCheckUpdates)
         self.assertFalse(d.reduceFlashing)
         self.assertEqual(d.musicSource, MusicSource.AUTOMATIC)
 
     def test_animation_metadata_matches_swift_and_csharp(self):
         self.assertEqual([AnimationMode.title(m) for m in AnimationMode.ALL],
-                         ["Music Sync", "Lumn", "Flow", "Calm", "Still"])
+                         ["Music Sync", "Constellation", "Lumn", "Flow", "Calm", "Still"])
         self.assertEqual(AnimationMode.subtitle(AnimationMode.MUSIC_SYNC), "Pulses with the beat of what's playing")
+        self.assertEqual(AnimationMode.subtitle(AnimationMode.CONSTELLATION), "Stars link and twinkle around the rim with the beat")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.LUMN), "Wide, soft album-color wash that swells to the beat")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.FLOW), "Colors drift around the screen")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.IDLE), "Slow, gentle breathing")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.STILL), "A steady glow")
         self.assertTrue(AnimationMode.needs_beat(AnimationMode.MUSIC_SYNC))
+        self.assertTrue(AnimationMode.needs_beat(AnimationMode.CONSTELLATION))
         self.assertTrue(AnimationMode.needs_beat(AnimationMode.LUMN))
+        self.assertEqual(AnimationMode.travel_speed(AnimationMode.CONSTELLATION), 0.075)
+        self.assertEqual(AnimationMode.flow_speed(AnimationMode.CONSTELLATION), 0.018)
         for m in (AnimationMode.FLOW, AnimationMode.IDLE, AnimationMode.STILL):
             self.assertFalse(AnimationMode.needs_beat(m))
         self.assertEqual(AnimationMode.travel_speed(AnimationMode.LUMN), 0.40)
@@ -154,7 +161,7 @@ class MenuParityTests(unittest.TestCase):
         self.assertIn("Beat Sync: listening to Spotify", labels)
         anim = next(e for e in entries if e.label == "Animation")
         self.assertEqual([c.value[1] for c in anim.children], list(AnimationMode.ALL))
-        self.assertEqual(len(anim.children), 5)
+        self.assertEqual(len(anim.children), 6)
         self.assertTrue(next(c for c in anim.children if c.value[1] == AnimationMode.LUMN).checked)
         self.assertIn("Lumn \u2014 Wide, soft album-color wash that swells to the beat",
                       [c.label for c in anim.children])
@@ -175,7 +182,7 @@ class MenuParityTests(unittest.TestCase):
         self.assertEqual(delay_label(200), "+200 ms (Bluetooth headphones)")
         s = SettingsData(mode=AnimationMode.STILL, enabled=True)
         entries = build_menu(s)
-        self.assertIn("Beat Sync: off (choose Music Sync or Lumn)", [e.label for e in entries])
+        self.assertIn("Beat Sync: off (choose Music Sync, Constellation or Lumn)", [e.label for e in entries])
         s = SettingsData(mode=AnimationMode.MUSIC_SYNC, enabled=False)
         self.assertIn("Beat Sync: off", [e.label for e in build_menu(s)])
 

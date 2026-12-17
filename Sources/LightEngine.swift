@@ -485,10 +485,11 @@ final class LightEngine {
         // changes when asked for.
         flash.limit(&frame, at: now, luminance: paletteLuminance, red: paletteIsRed, gentle: gentle)
 
-        // Frame pacing: the quality's full rate only while something moves. Breathing without
+        // Frame pacing: the chosen cap (Infinite leaves the rate to the display; Overlay clamps
+        // it to the panel's maximum refresh rate) only while something moves. Breathing without
         // music needs far less, and a resting light none at all.
         let fading = master != fadeTarget
-        let maxRate = s.quality.musicFrameRate
+        let maxRate = s.frameRateLimit.fps ?? 1000
         // Keep drawing until fading values settle, or the light would freeze half-way. The idle
         // breathing is not "settling": it never stops, and it's slow.
         let breathing = !hearingMusic && mode != .still && !reduceMotion && rest < 1

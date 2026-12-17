@@ -15,7 +15,7 @@
     <ApplicationIcon>BeatBorder.ico</ApplicationIcon>
     <Product>BeatBorder</Product>
     <Description>A neon rim light around your screen that follows your music.</Description>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <TieredPGO>true</TieredPGO>

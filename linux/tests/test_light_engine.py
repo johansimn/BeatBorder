@@ -91,7 +91,7 @@ class LightEngineTests(unittest.TestCase):
             h.kick(at=h.t, strength=1.0)
             f1 = h.frame()
             self.assertGreater(f1.pulse, 0.35)
-            self.assertEqual(h.engine.wanted_frame_rate, 60.0)
+            self.assertEqual(h.engine.wanted_frame_rate, 1000.0)
             for _ in range(30):
                 f2 = h.frame()
             self.assertLess(f2.pulse, f1.pulse * 0.6)

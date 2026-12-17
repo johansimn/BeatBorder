@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -24,7 +25,9 @@ sealed class TrayApp : ApplicationContext
     readonly NowPlayingMonitor player;
     readonly Icon iconOn = MakeIcon(true), iconOff = MakeIcon(false);
     readonly RegisteredWaitHandle turnOnWait;
+    MiniPlayerForm? miniPlayer;
     string? lastTrackKey;
+    bool quitting;
 
     public TrayApp(EventWaitHandle turnOn)
     {
@@ -62,13 +65,17 @@ sealed class TrayApp : ApplicationContext
         renderer.Start();
         _ = player.StartAsync();
 
-        if (!Settings.Current.WelcomeShown)
+        ui.BeginInvoke(new Action(() =>
         {
-            Settings.Update(s => s.WelcomeShown = true);
-            icon.ShowBalloonTip(8000, "BeatBorder is on",
-                "Play something in Spotify or Apple Music. Click the BeatBorder icon in the tray to turn the light on or off, right-click it for options. " +
-                "(If you can't see it, it may be under the ^ arrow next to the clock.)", ToolTipIcon.None);
-        }
+            if (!Settings.Current.WelcomeShown)
+            {
+                Settings.Update(s => s.WelcomeShown = true);
+                using var welcome = new WelcomeForm();
+                welcome.ShowDialog();
+            }
+            SyncMiniPlayer();
+            _ = RunAutoUpdateCheckAsync();
+        }));
     }
 
     void Toggle() => Settings.Update(s => s.Enabled = !s.Enabled);
@@ -82,10 +89,29 @@ sealed class TrayApp : ApplicationContext
         audio.SetSyncOffset(s.SyncOffset);
         UpdateAudio();
         player.Refresh();
+        SyncMiniPlayer();
         renderer.Wake();
         if (lastDisplays != s.Displays) { lastDisplays = s.Displays; renderer.RequestLayout(); }
     }
     DisplayScope? lastDisplays;
+
+    void SyncMiniPlayer()
+    {
+        bool want = Settings.Current.MiniPlayer;
+        if (want)
+        {
+            if (miniPlayer == null || miniPlayer.IsDisposed)
+            {
+                miniPlayer = new MiniPlayerForm(player);
+                miniPlayer.HiddenByUser += () => { if (Settings.Current.MiniPlayer) Settings.Update(s => s.MiniPlayer = false); };
+            }
+            if (!miniPlayer.Visible) miniPlayer.Show();
+        }
+        else if (miniPlayer != null && !miniPlayer.IsDisposed && miniPlayer.Visible)
+        {
+            miniPlayer.Hide();
+        }
+    }
 
     void PlayerChanged()
     {
@@ -180,6 +206,7 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
 
         menu.Items.Add(Check("Light On", s.Enabled, Toggle));
+        menu.Items.Add(Item("Settings…", OpenSettings));
 
         var anim = Sub("Animation");
         foreach (var m in Enum.GetValues<AnimationMode>())
@@ -250,6 +277,14 @@ sealed class TrayApp : ApplicationContext
         foreach (var q in Enum.GetValues<Quality>())
             quality.DropDownItems.Add(Check(q.Title(), s.Quality == q, () => Settings.Update(x => x.Quality = q)));
         more.DropDownItems.Add(quality);
+        var frameRate = Sub("Frame Rate");
+        foreach (var f in Enum.GetValues<FrameRateLimit>())
+            frameRate.DropDownItems.Add(Check(f.Title(), s.FrameRateLimit == f, () => Settings.Update(x => x.FrameRateLimit = f)));
+        more.DropDownItems.Add(frameRate);
+        var resolution = Sub("Resolution");
+        foreach (var r in Enum.GetValues<RenderResolution>())
+            resolution.DropDownItems.Add(Check(r.Title(), s.Resolution == r, () => Settings.Update(x => x.Resolution = r)));
+        more.DropDownItems.Add(resolution);
         var source = Sub("Music Source");
         foreach (var m in Enum.GetValues<MusicSource>())
             source.DropDownItems.Add(Check(m.Title(), s.MusicSource == m, () => Settings.Update(x => x.MusicSource = m)));
@@ -258,24 +293,33 @@ sealed class TrayApp : ApplicationContext
         displays.DropDownItems.Add(Check("All Displays", s.Displays == DisplayScope.All, () => Settings.Update(x => x.Displays = DisplayScope.All)));
         displays.DropDownItems.Add(Check("Main Display Only", s.Displays == DisplayScope.Main, () => Settings.Update(x => x.Displays = DisplayScope.Main)));
         more.DropDownItems.Add(displays);
+        bool neon = s.Mode != AnimationMode.Lumn && s.Mode != AnimationMode.Constellation;
         var moving = Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights));
-        moving.Enabled = s.Mode != AnimationMode.Lumn;
+        moving.Enabled = neon;
         more.DropDownItems.Add(moving);
         var eqEdges = Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer));
-        eqEdges.Enabled = s.Mode != AnimationMode.Lumn;
+        eqEdges.Enabled = neon;
         more.DropDownItems.Add(eqEdges);
         more.DropDownItems.Add(Check("Reduce Flashing", s.ReduceFlashing, () => Settings.Update(x => x.ReduceFlashing = !x.ReduceFlashing)));
         more.DropDownItems.Add(Check("Hide from Screenshots", s.HideFromCapture, () => Settings.Update(x => x.HideFromCapture = !x.HideFromCapture)));
+        more.DropDownItems.Add(new ToolStripSeparator());
+        more.DropDownItems.Add(Check("Mini Player", miniPlayer?.Visible == true, () => Settings.Update(x => x.MiniPlayer = !x.MiniPlayer)));
+        more.DropDownItems.Add(Check("Check for Updates Automatically", s.AutoCheckUpdates, () => Settings.Update(x => x.AutoCheckUpdates = !x.AutoCheckUpdates)));
+        var theme = Sub("Theme");
+        theme.DropDownItems.Add(Item("Export Theme…", () => ExportTheme(null)));
+        theme.DropDownItems.Add(Item("Import Theme…", () => ImportTheme(null)));
+        more.DropDownItems.Add(theme);
         more.DropDownItems.Add(new ToolStripSeparator());
         more.DropDownItems.Add(Check("Start with Windows", StartsWithWindows, ToggleStartWithWindows));
         more.DropDownItems.Add(Item("Open Log Folder", () => Process.Start(new ProcessStartInfo(Settings.Folder) { UseShellExecute = true })));
         menu.Items.Add(more);
 
         menu.Items.Add(new ToolStripSeparator());
-        string status = !s.Mode.NeedsBeat() ? "Beat Sync: off (choose Music Sync or Lumn)"
+        string status = !s.Mode.NeedsBeat() ? "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
             : !s.Enabled ? "Beat Sync: off" : audio.Status;
         menu.Items.Add(new ToolStripMenuItem(status) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("Check for Updates…", () => { _ = CheckForUpdatesAsync(null); }));
         menu.Items.Add(Item("Quit BeatBorder", Quit));
     }
 
@@ -316,24 +360,113 @@ sealed class TrayApp : ApplicationContext
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
-    static bool StartsWithWindows
+    public static bool StartsWithWindows
     {
         get
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return key?.GetValue("BeatBorder") is string;
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+                return key?.GetValue("BeatBorder") is string;
+            }
+            catch { return false; }
         }
     }
 
-    static void ToggleStartWithWindows()
+    public static void SetStartWithWindows(bool on)
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
-        if (key.GetValue("BeatBorder") is string) key.DeleteValue("BeatBorder", false);
-        else if (Environment.ProcessPath is string path) key.SetValue("BeatBorder", $"\"{path}\"");
+        if (on)
+        {
+            if (Environment.ProcessPath is string path) key.SetValue("BeatBorder", $"\"{path}\"");
+        }
+        else key.DeleteValue("BeatBorder", false);
+    }
+
+    static void ToggleStartWithWindows() => SetStartWithWindows(!StartsWithWindows);
+
+    static void ShowMessage(IWin32Window? owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
+    {
+        if (owner != null) MessageBox.Show(owner, text, caption, buttons, icon);
+        else MessageBox.Show(text, caption, buttons, icon);
+    }
+
+    void OpenSettings()
+    {
+        using var form = new SettingsForm(owner => CheckForUpdatesAsync(owner));
+        form.ShowDialog();
+    }
+
+    void ExportTheme(IWin32Window? owner)
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export BeatBorder Theme",
+            Filter = "BeatBorder Theme (*.beatborder.json)|*.beatborder.json|JSON (*.json)|*.json",
+            FileName = "My BeatBorder.beatborder.json",
+            AddExtension = true,
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return;
+        try
+        {
+            ThemeIO.ExportFile(dialog.FileName, Settings.Current, "My BeatBorder");
+            ShowMessage(owner, "Theme saved to:\n" + dialog.FileName, "BeatBorder Themes", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception e)
+        {
+            ShowMessage(owner, "Couldn't export the theme.\n\n" + e.Message, "BeatBorder Themes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    void ImportTheme(IWin32Window? owner)
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Import BeatBorder Theme",
+            Filter = "BeatBorder Theme (*.beatborder.json)|*.beatborder.json|JSON (*.json)|*.json",
+            Multiselect = false,
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return;
+        var result = ThemeIO.ImportFile(dialog.FileName);
+        ShowMessage(owner, result.Message, "BeatBorder Themes", MessageBoxButtons.OK, result.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+    }
+
+    Task RunAutoUpdateCheckAsync()
+    {
+        if (!Settings.Current.AutoCheckUpdates) return Task.CompletedTask;
+        return UpdaterUI.CheckAsync(null, true, Quit, msg =>
+        {
+            try { icon.ShowBalloonTip(7000, "BeatBorder update available", msg, ToolTipIcon.Info); }
+            catch { }
+        });
+    }
+
+    public Task CheckForUpdatesAsync(IWin32Window? owner) => CheckForUpdatesAsync(owner, false);
+
+    async Task CheckForUpdatesAsync(IWin32Window? owner, bool automatic)
+    {
+        await UpdaterUI.CheckAsync(owner, automatic, Quit, msg =>
+        {
+            try { icon.ShowBalloonTip(7000, "BeatBorder update available", msg, ToolTipIcon.Info); }
+            catch { }
+        });
     }
 
     void Quit()
     {
+        if (quitting) return;
+        quitting = true;
+        try
+        {
+            foreach (Form f in Application.OpenForms.Cast<Form>().ToArray())
+            {
+                try { if (f is MiniPlayerForm mp) mp.ForceClose(); else f.Close(); } catch { }
+            }
+        }
+        catch { }
+        try { miniPlayer?.ForceClose(); } catch { }
         icon.Visible = false;
         renderer.Dispose();
         audio.Dispose();

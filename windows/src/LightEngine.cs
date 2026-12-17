@@ -232,6 +232,7 @@ sealed class LightEngine
         float punchGain = Math.Min(punch / 0.3f, 1);
         bool extreme = s.Quality == Quality.Extreme;
         bool lumn = mode == AnimationMode.Lumn;
+        bool constellation = mode == AnimationMode.Constellation;
         float pulse = 0, accent = 0, targetLevel = 0;
         HearingMusic = mode.NeedsBeat() && now - beat.LastSoundTime < 1.0;
         if (!HearingMusic) tempo = 0;
@@ -303,8 +304,9 @@ sealed class LightEngine
                 accent = a.strength * MathF.Exp(-(float)(t - a.time) / 0.11f);
             targetLevel = 0.5f * beat.Breath + 0.5f * beat.Level * beat.Level;
 
-            // Lumn's ambient wash does not use the 24-band equalizer; skip those followers.
-            if (!lumn)
+            // Lumn's ambient wash and the Constellation star field do not use the 24-band
+            // equalizer; skip those 24 smoothed followers.
+            if (!lumn && !constellation)
             {
                 float up = (float)(1 - Math.Exp(-dt / (extreme ? 0.008 : 0.02)));
                 float down = (float)(1 - Math.Exp(-dt / (extreme ? 0.09 : 0.14)));
@@ -346,16 +348,16 @@ sealed class LightEngine
         targetLevel += (0.22f - targetLevel) * rest;
         double motion = 1 - rest;
 
-        if (!HearingMusic || lumn)
+        if (!HearingMusic || lumn || constellation)
         {
             float fall = (float)(1 - Math.Exp(-dt / 0.3));
             for (int i = 0; i < 24; i++) { eq[i] -= eq[i] * fall; eqSlow[i] -= eqSlow[i] * fall; }
-            if (lumn) eqAmount = 0;
+            if (lumn || constellation) eqAmount = 0;
             if (!HearingMusic) musicSince = -1;
         }
         drop *= (float)Math.Exp(-dt / 1.2);
         bool sounding = HearingMusic && now - beat.LastSoundTime < 0.15;
-        if (!lumn)
+        if (!lumn && !constellation)
             eqAmount += ((s.Equalizer && sounding ? 1 : 0) - eqAmount) * (float)(1 - Math.Exp(-dt / (sounding ? 0.5 : 0.12)));
         if (eqAmount < 0.001f) eqAmount = 0;
         colorStep += (colorStepTarget - colorStep) * (1 - Math.Exp(-dt / 0.12));
@@ -366,12 +368,20 @@ sealed class LightEngine
         kick *= (float)Math.Exp(-dt / 0.35);
         if (kick < 0.001f) kick = 0;
 
-        double speed = reduceMotion ? 0 : (mode.FlowSpeed() + kick * (lumn ? 0.08 : 0.15)) * motion;
+        double speed = reduceMotion ? 0 : (mode.FlowSpeed() + kick * ((lumn || constellation) ? 0.08 : 0.15)) * motion;
         phase = (phase + dt * speed) % 1;
-        if (lumn)
+        // Lumn has no comets, but its travelling glow lobes use travel. Constellation uses the
+        // same travel clock for its shooting star and star-field drift (plus the music clock for
+        // twinkle and drift, sped up by kicks).
+        if (lumn || constellation)
         {
             double travelSpeed = reduceMotion ? 0 : (mode.TravelSpeed() + kick * 0.20 + drop * 0.15) * motion;
             travel = (travel + dt * travelSpeed) % 1;
+            if (constellation)
+            {
+                double starRate = reduceMotion ? 0 : (0.9 + kick * 1.4 + drop * 0.5) * motion;
+                clock += dt * starRate;
+            }
         }
         else
         {
@@ -384,7 +394,7 @@ sealed class LightEngine
             double flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : 1 + 1.8 * highs * eqAmount;
             if (mode != AnimationMode.Still && !reduceMotion) clock += dt * flowRate * motion;
         }
-        streaks += (((s.MovingLights && !lumn) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
+        streaks += (((s.MovingLights && !lumn && !constellation) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
 
         if (gentle)
         {
@@ -392,9 +402,9 @@ sealed class LightEngine
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1);
             pulse = smoothedPulse;
         }
-        else if (lumn)
+        else if (lumn || constellation)
         {
-            // Lumn always breathes in over ~45 ms so the wide wash swells instead of flashing.
+            // Lumn and Constellation breathe in over ~45 ms so beats swell rather than flash.
             float a = (float)(1 - Math.Exp(-dt / 0.045));
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1);
             pulse = smoothedPulse;
@@ -415,9 +425,10 @@ sealed class LightEngine
             Accent = accent,
             Streaks = streaks,
             Drop = drop,
-            EqAmount = lumn ? 0 : eqAmount * (extreme ? 1 : 0.5f + 0.5f * punch),
+            EqAmount = (lumn || constellation) ? 0 : eqAmount * (extreme ? 1 : 0.5f + 0.5f * punch),
             Quality = s.Quality.Level(),
             Lumn = lumn,
+            Constellation = constellation,
         };
         Array.Copy(eq, f.Eq, 24);
         // Photosensitivity: never more than three flashes a second (WCAG 2.3.1).
@@ -425,11 +436,12 @@ sealed class LightEngine
         frame = f;
 
         bool fading = master != fadeTarget;
-        float maxRate = s.Quality.MusicFrameRate();
+        // Chosen cap; Infinite leaves it to the display (Overlay paces to the compositor).
+        float maxRate = s.FrameRateLimit.Fps() ?? 1000f;
         bool breathing = !HearingMusic && mode != AnimationMode.Still && !reduceMotion && rest < 1;
         bool settling = eqAmount > 0.003f || kick > 0.003f || drop > 0.01f || pulse > 0.003f || accent > 0.003f
             || (!breathing && MathF.Abs(level - targetLevel) > 0.003f)
-            || MathF.Abs(streaks - ((s.MovingLights && !lumn) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
+            || MathF.Abs(streaks - ((s.MovingLights && !lumn && !constellation) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1);
         double awakeUntil = BitConverter.Int64BitsToDouble(Interlocked.Read(ref awakeUntilBits));
         if (HearingMusic || fading || colorsMoving || settling || now < awakeUntil) WantedFrameRate = maxRate;
@@ -492,6 +504,13 @@ sealed class FlashGovernor
 
     public static float Luminance(LightFrame f, float k = 1, float paletteLuminance = 1)
     {
+        if (f.Constellation)
+        {
+            // Sparse stars and thin links: estimate the brightest local star cluster.
+            float star = 0.18f + 0.34f * f.Pulse * k + 0.10f * f.Level * k + 0.12f * f.Drop * k;
+            float cv = Math.Clamp(star, 0, 1) * 0.62f;
+            return OKLab.Linear(cv) * paletteLuminance;
+        }
         if (f.Lumn)
         {
             float thr = 0.075f * (1 + 0.26f * f.Pulse * k + 0.05f * f.Level * k + 0.12f * f.Drop * k);

@@ -146,6 +146,7 @@ final class GlowView: NSView {
     private var linkRate: Float = -1
     private var hdr = false
     private var quality = Settings.shared.quality
+    private var resolution = Settings.shared.resolution
     private var visibleOnScreen = true
     private var laidOutThickness: Double = -1
     private var laidOutMode = AnimationMode.musicSync
@@ -205,14 +206,18 @@ final class GlowView: NSView {
 
     func applySettings() {
         let s = Settings.shared
+        let oldQuality = quality
         if wantsHDR() != hdr || s.quality != quality {
-            let rescale = s.quality.renderScale(backing: 2) != quality.renderScale(backing: 2)
             quality = s.quality
             hdr = wantsHDR()
             for strip in strips { configure(strip.layer, hdr: hdr) }
-            if rescale { layoutStrips() }
         }
-        if s.thickness != laidOutThickness || s.mode != laidOutMode { layoutStrips() }
+        let qualityChanged = s.quality != oldQuality
+        let resolutionChanged = s.resolution != resolution
+        resolution = s.resolution
+        if qualityChanged || resolutionChanged || s.thickness != laidOutThickness || s.mode != laidOutMode {
+            layoutStrips()
+        }
         wake()
     }
 
@@ -241,7 +246,7 @@ final class GlowView: NSView {
         // .common keeps the light moving while a menu is open (menus run the event-tracking mode).
         l.add(to: .main, forMode: .common)
         link = l
-        setRate(60)
+        setRate(wakeRate())
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -263,7 +268,8 @@ final class GlowView: NSView {
         let layoutSettings = Settings.shared
         laidOutThickness = layoutSettings.thickness
         laidOutMode = layoutSettings.mode
-        let scale = quality.renderScale(backing: window?.backingScaleFactor ?? 2)
+        let backing = window?.backingScaleFactor ?? 2
+        let scale = layoutSettings.resolution.renderScale(logicalSize: bounds.size, backing: backing, quality: quality)
         renderScale = scale
         // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
         // (pulse + level + drop) and fades out by 1.42× its swelled reach. Give the strip the
@@ -313,7 +319,13 @@ final class GlowView: NSView {
     /// Something changed (settings, palette, display, sound started): make sure frames render.
     func wake() {
         guard visibleOnScreen else { return }
-        setRate(60)
+        setRate(wakeRate())
+    }
+
+    /// A starting rate that never exceeds an explicit frame-rate cap. The next engine frame picks
+    /// the real rate (Infinite lets the display run at its maximum refresh rate).
+    private func wakeRate() -> Float {
+        min(Settings.shared.frameRateLimit.fps ?? 60, 60)
     }
 
     func stop() {

@@ -23,6 +23,7 @@
     <Compile Include="../src/LightFrame.cs" Link="src/LightFrame.cs" />
     <Compile Include="../src/RimRaster.cs" Link="src/RimRaster.cs" />
     <Compile Include="../src/Settings.cs" Link="src/Settings.cs" />
+    <Compile Include="../src/Theme.cs" Link="src/Theme.cs" />
     <Compile Include="../src/BeatState.cs" Link="src/BeatState.cs" />
     <Compile Include="../src/BeatDetector.cs" Link="src/BeatDetector.cs" />
     <Compile Include="../src/LightEngine.cs" Link="src/LightEngine.cs" />

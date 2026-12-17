@@ -1,36 +1,36 @@
 # BeatBorder
 
-![BeatBorder Music Sync neon rim light wrapping the notch in 4K](docs/media/4k/beatborder-hero-4k.jpg)
+[![BeatBorder Lumn ambient wash around a realistic macOS desktop in 4K](docs/media/4k/beatborder-hero-4k.jpg)](../../releases/download/v1.3/BeatBorder-Lumn-Real-4K60.mp4)
 
-A glow around the edges of your Mac's (or PC's) screen. It reads the sound your computer already plays — no microphone, no screen recording, nothing saved — and takes its colors from the album art of whatever you're playing in Spotify or Apple Music. In the neon modes, kicks flash it, the bass swells it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around the notch). **Lumn** mode is the wide, soft two-color ambient wash: album colors at 60% / 40%, fading smoothly inward from the bezel and swelling gently with each beat. **Constellation** draws a field of twinkling stars and fine links in the rim, colored by the album and pulsing with the beat, with a shooting star running around the edge.
+A glow around the edges of your Mac's (or PC's) screen. It reads the sound your computer already plays — no microphone, no screen recording, nothing saved — and takes its colors from the album art of whatever you're playing in Spotify or Apple Music. **Lumn** is the hero look: the wide, soft two-color ambient wash, album colors at 60% / 40%, fading smoothly inward from the bezel and swelling gently with each beat. In the neon modes, kicks flash it, the bass swells it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around the notch). **Constellation** draws a field of twinkling stars and fine links in the rim, colored by the album and pulsing with the beat, with a shooting star running around the edge.
 
-> Every clip and still below is rendered from BeatBorder's real Metal shader over a mock desktop, so they need no screen-recording permission and contain no personal screen content. The app runs the same shader live over your own desktop.
+> Every clip and still below is rendered with BeatBorder's real Metal shader over a realistic desktop scene, so they need no screen-recording permission and contain no personal screen content. The app runs the same shader live over your own desktop.
 
 ## 4K Video Demos
 
-Every clip below plays right here on the page. They are silent. Each clip is 3840 × 2160 and rendered from the real Metal shader.
+Every clip and still below is silent, 3840 × 2160 and rendered with the real Metal shader. Click the Lumn poster to open the 4K 60 fps clip; the Constellation and Modes clips also play inline.
+
+### Lumn — 4K 60 fps (9 s)
+
+The realistic hero demo. Lumn's wide 60/40 OKLab album-color wash fades inward from the bezel and swells with each beat around a real macOS desktop.
+
+[Download the 4K 60 fps MP4](../../releases/download/v1.3/BeatBorder-Lumn-Real-4K60.mp4)
+
+[![BeatBorder Lumn ambient wash in 4K](docs/media/4k/beatborder-lumn-4k.jpg)](../../releases/download/v1.3/BeatBorder-Lumn-Real-4K60.mp4)
+
+### More modes
 
 **Constellation — 4K 120 fps (8 s).** Linked stars twinkle, flare and pulse around the rim while one shooting star circles the screen. ([Download the 4K 120 fps MP4](../../releases/download/v1.2/BeatBorder-Constellation-4K120.mp4))
 
 https://github.com/user-attachments/assets/d66f7924-61ce-4aec-944b-5f302b319e35
 
-![BeatBorder Constellation mode in 4K](docs/media/4k/beatborder-constellation-4k.png)
-
-**Hero Walkthrough — 4K 60 fps (10 s).** Music Sync, OKLab album-color crossfades and beat-synced comets. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Hero-4K60.mp4))
-
-https://github.com/user-attachments/assets/978fb170-63c9-4a47-84a7-cbfcf010ac95
+![BeatBorder Constellation mode on a realistic desktop in 4K](docs/media/4k/beatborder-constellation-4k.png)
 
 **Animation Modes & 24-Band Rim Equalizer — 4K 60 fps (13 s).** Music Sync, Flow, Calm and Equalizer Edges one after another. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Modes-4K60.mp4))
 
 https://github.com/user-attachments/assets/4f0a838f-18b2-485c-8772-f5d45212bb10
 
 ![BeatBorder animation modes and 24-band rim equalizer in 4K](docs/media/4k/beatborder-modes-4k.jpg)
-
-**Lumn — 4K 60 fps (8 s).** The wide 60/40 ambient wash swelling with each beat. ([Download the 4K 60 fps MP4](../../releases/download/v1.2/BeatBorder-Lumn-4K60.mp4))
-
-https://github.com/user-attachments/assets/ab82f481-47ba-48f4-87fa-5ae8d9bcc84b
-
-![BeatBorder Lumn ambient wash in 4K](docs/media/4k/beatborder-lumn-4k.jpg)
 
 ## Download
 
@@ -56,9 +56,10 @@ You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Appl
 ## Windows (preview)
 
 BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**, with the same
-Lumn mode and beat-synced neon modes. The Windows preview keeps the earlier modes for now; Constellation, theme import/export and the new Settings prompt are in the macOS build first. Grab
-**BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
-[Windows release](../../releases/tag/v1.2-windows), unzip it anywhere and run **BeatBorder.exe**.
+modes as macOS — Music Sync, Constellation, Lumn, Flow, Calm and Still — plus the Settings window,
+Mini Player, Welcome flow, theme import/export, frame-rate and resolution presets, and the GitHub
+auto-updater. Grab **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
+[v1.3 release](../../releases/tag/v1.3), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
 
 It lives in the tray next to the clock: click the icon to turn the light on or off, right-click it for
@@ -70,20 +71,20 @@ from Windows' media controls, and the beat from a capture of Spotify's or Apple 
 Blacks, white-cover accents, True White and True Black presets, and ±5 ms beat timing controls.
 With Bluetooth headphones, set Beat Delay to +200 ms.
 
-The Windows version is new and hasn't been tested on many PCs yet. The tray menu holds the settings;
-the separate Settings and Mini Player windows and HDR glow are macOS-only. If something's off, the
-log is under right-click → More → Open Log Folder.
+The Windows version is new and hasn't been tested on many PCs yet. HDR glow is macOS-only. If
+something's off, the log is under right-click → More → Open Log Folder.
 
 ## Linux (preview)
 
 BeatBorder for Linux lives in [`linux/`](linux/README.md). It reads the song and cover through MPRIS,
-listens to the PulseAudio/PipeWire output monitor for beats, and draws the same Lumn and neon rim
-looks in a click-through X11/XWayland overlay. It includes the tray menu, Settings, Welcome and Mini
-Player windows, True Match / Vibrant / True Whites & Blacks palettes, True White and True Black
-presets, the 24-band equalizer and 63 automated tests.
+listens to the PulseAudio/PipeWire output monitor for beats, and draws the same modes as macOS —
+Music Sync, Constellation, Lumn, Flow, Calm and Still — in a click-through X11/XWayland overlay. It
+includes the tray menu, Settings, Welcome and Mini Player windows, True Match / Vibrant / True Whites
+& Blacks palettes, True White and True Black presets, the 24-band equalizer, theme import/export,
+frame-rate and resolution presets, and the GitHub auto-updater.
 
 Native Wayland layer-shell, HDR glow, and live Linux audio/MPRIS/tray paths are not verified in this
-workspace. The Linux preview keeps the earlier modes; Constellation and theme import/export are macOS-first. See the Linux README for requirements, limitations and test commands.
+workspace. See the Linux README for requirements, limitations and test commands.
 
 ## Using it
 
@@ -110,13 +111,22 @@ around the screen, Calm breathes slowly, and Still is a steady glow.
 
 | | Battery Saver | Balanced | Maximum |
 |---|---|---|---|
-| Resolution | half | full Retina | full Retina, 16-bit color |
-| Frame rate with music | 30 fps | 60 fps | 120 fps (ProMotion) |
+| Glow detail | half | full Retina | full Retina, 16-bit color |
+| Default frame rate with music | 30 fps | 60 fps | 120 fps (ProMotion) |
 | Beat detection step | 10.7 ms | 10.7 ms | 5.3 ms |
+
+**Frame rate and resolution.** Settings → Performance adds frame-rate presets (30, 60, 75, 90, 100,
+120, 144, 165, 180, 240, 360 and 480 fps, plus Infinite for the display's full refresh rate) and
+resolution presets (360p, 480p, 720p, 1080p, 2K, 4K, 5K, 6K, 8K and Display (Native)). New installs
+start at Maximum quality, Infinite and Display (Native), so they use the best quality and frame rate
+the display can show.
 
 Paused or with nothing playing, Music Sync draws nothing at all; Flow runs at 30 fps and Calm at 20
 fps in every quality. HDR (brighter than white on XDR displays) is a separate switch because it
 raises the whole display's power use.
+
+**Updates.** BeatBorder checks GitHub Releases once a day and can install a newer version in place.
+Use **Check for Updates…** in the menu or Settings → Updates to check at any time.
 
 **Timing.** Beats are stamped at the moment each kick starts, and the delay of the device the music
 really plays through (built-in speakers, AirPods, AirPlay) is read and followed automatically. When
@@ -198,7 +208,7 @@ Needs the Xcode Command Line Tools only.
 ./tools/palettetest.sh              # True Match / Vibrant / True Whites & Blacks palette checks
 ./tools/shadercheck.sh             # compiles the Metal shader offline
 ./tools/render4k.sh images /tmp/beat-4k   # 4K stills and diagrams
-./tools/render4k.sh video hero /tmp/BeatBorder-Hero-4K60.mp4 28 60   # 4K 60 fps clip
+./tools/render4k.sh video hero /tmp/BeatBorder-Lumn-Real-4K60.mp4 28 60   # realistic Lumn 4K 60 fps clip
 ```
 
 `beatbench.sh` runs the app's real beat detector and light engine on synthetic songs and on the Apple

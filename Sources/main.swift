@@ -42,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if !Settings.shared.onboardingDone { showWelcome() }
 
+        // Automatic update check: at most once a day, silent when offline or up to date.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            MainActor.assumeIsolated { Updater.shared.autoCheckIfDue() }
+        }
+
         // A tap left behind in coreaudiod outlives the process, so tear it down on `kill` too.
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -82,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleLight() { Settings.shared.enabled.toggle() }
     @objc private func showSettingsAction() { showSettings() }
+    @objc private func checkForUpdatesAction() { Updater.shared.checkForUpdates(manual: true) }
 
     private func showSettings() {
         settingsWindow.show()
@@ -112,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.addItem(withTitle: "About BeatBorder", action: #selector(showAbout), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(showSettingsAction), keyEquivalent: ",").target = self
+        app.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesAction), keyEquivalent: "").target = self
         app.addItem(withTitle: "Turn Light On or Off", action: #selector(toggleLight), keyEquivalent: "l").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Hide BeatBorder", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
