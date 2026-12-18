@@ -78,9 +78,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         from .linux.tk_ui import run_tk
         print("BeatBorder: PyQt6 not found; using the preview window. Run ./install.sh for the full desktop overlay and tray.",
               file=sys.stderr)
+        controller.launch()
         return run_tk(controller)
     except Exception as exc:
         print("BeatBorder: could not start the Qt desktop UI: %s" % exc, file=sys.stderr)
         log("Qt desktop UI failed: %r" % (exc,))
         from .linux.tk_ui import run_tk
+        controller.launch()
         return run_tk(controller)

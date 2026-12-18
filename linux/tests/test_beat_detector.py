@@ -70,6 +70,18 @@ class BeatDetectorTests(unittest.TestCase):
         cls.t0 = 100.0
         cls.detector.process(cls.audio, cls.t0)
 
+    def test_window_and_fft_scale_match_vdsp(self):
+        # vDSP_hann_window(.., vDSP_HANN_NORM) peaks at 1.633 and vDSP_fft_zrip doubles the DFT:
+        # magnitudes must match the Mac's for the absolute floors to behave the same.
+        d = BeatDetector(BeatState())
+        n = d.FFT_SIZE
+        self.assertAlmostEqual(max(d.window), 2 * 1.6329932, places=5)
+        self.assertAlmostEqual(d.window[n // 4], 2 * 0.8164966, places=5)
+        d.configure(SR, 512)
+        tone = [math.cos(2 * math.pi * 10 * i / n) for i in range(n)]
+        d.process(tone * 2, 10.0)
+        self.assertAlmostEqual(d.mags[10] / (n / 2), 2 * 0.8164966, delta=0.02)
+
     def test_detects_kicks_with_accurate_stamps(self):
         snap = self.state.snapshot
         kicks = [(t - self.t0 - 0.0285, s) for t, s in

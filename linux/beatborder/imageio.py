@@ -155,12 +155,87 @@ def load_rgb(source) -> Tuple[int, int, bytes]:
     return w, h, rgb
 
 
-def load_for_palette(source, max_side: int = 640) -> Tuple[int, int, bytes]:
-    """Load and resize like Palette.analyse: native up to 640 px, 512 px max side above."""
-    w, h, rgb = load_rgb(source)
+def _palette_size(w: int, h: int, max_side: int = 640) -> Tuple[int, int]:
+    """Palette.analyse's sampling size: native up to 640 px, 512 px max side above."""
     longest = max(w, h)
     if longest <= max_side:
-        return w, h, rgb
+        return w, h
     scale = 512.0 / longest
-    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-    return nw, nh, _resize_nearest(rgb, w, h, nw, nh)
+    return max(1, _round_half_away(w * scale)), max(1, _round_half_away(h * scale))
+
+
+def _round_half_away(x: float) -> int:
+    return int(x + 0.5) if x >= 0 else -int(-x + 0.5)
+
+
+def load_for_palette(source, max_side: int = 640) -> Tuple[int, int, bytes]:
+    """Load and resize like Palette.analyse: native up to 640 px, 512 px max side above."""
+    w, h, rgb, _alpha = load_for_palette_rgba(source, max_side)
+    return w, h, rgb
+
+
+def load_for_palette_rgba(source, max_side: int = 640) -> Tuple[int, int, bytes, Optional[bytes]]:
+    """Cover pixels for Palette.analyse: (width, height, RGB bytes, alpha bytes or None).
+
+    Like the Mac, larger covers are resampled with high-quality filtering in linear light with
+    premultiplied alpha (Pillow + numpy), so small details are averaged rather than picked at
+    random. Without Pillow the built-in PNG decoder and a nearest-neighbour resize are used.
+    """
+    data: bytes
+    if isinstance(source, (bytes, bytearray)):
+        data = bytes(source)
+    else:
+        with open(source, "rb") as f:
+            data = f.read()
+    try:
+        from PIL import Image  # type: ignore
+        import io
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        has_alpha = img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info)
+        img = img.convert("RGBA" if has_alpha else "RGB")
+        nw, nh = _palette_size(img.width, img.height, max_side)
+        if (nw, nh) != (img.width, img.height):
+            img = _resample_linear(img, nw, nh)
+        if has_alpha:
+            rgb = img.convert("RGB").tobytes()
+            return img.width, img.height, rgb, img.getchannel("A").tobytes()
+        return img.width, img.height, img.tobytes(), None
+    except ImportError:
+        pass
+    except Exception:
+        pass
+    w, h, rgb = load_rgb(data)
+    nw, nh = _palette_size(w, h, max_side)
+    if (nw, nh) != (w, h):
+        rgb = _resize_nearest(rgb, w, h, nw, nh)
+    return nw, nh, rgb, None
+
+
+def _resample_linear(img, nw: int, nh: int):
+    """High-quality (Lanczos) downscale in linear light with premultiplied alpha."""
+    from PIL import Image  # type: ignore
+    try:
+        import numpy as np
+    except Exception:
+        return img.resize((nw, nh), Image.LANCZOS)
+    arr = np.asarray(img, dtype=np.float32) / 255.0
+    rgb = arr[..., :3]
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    alpha = arr[..., 3:4] if arr.shape[-1] == 4 else None
+    if alpha is not None:
+        lin = lin * alpha
+    planes = [lin[..., c] for c in range(3)] + ([alpha[..., 0]] if alpha is not None else [])
+    out = [np.asarray(Image.fromarray(np.ascontiguousarray(p, dtype=np.float32)).resize((nw, nh), Image.LANCZOS))
+           for p in planes]
+    lin = np.stack(out[:3], axis=-1)
+    if alpha is not None:
+        a = np.clip(out[3], 0.0, 1.0)[..., None]
+        lin = np.where(a > 1e-6, lin / np.maximum(a, 1e-6), 0.0)
+    lin = np.clip(lin, 0.0, 1.0)
+    srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
+    channels = [np.clip(np.rint(srgb * 255.0), 0, 255).astype(np.uint8)]
+    if alpha is not None:
+        channels.append(np.clip(np.rint(a * 255.0), 0, 255).astype(np.uint8))
+    merged = np.concatenate(channels, axis=-1)
+    return Image.fromarray(np.ascontiguousarray(merged))

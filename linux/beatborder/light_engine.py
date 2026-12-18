@@ -154,6 +154,7 @@ class LightEngine:
         self._palette_luminance = 0.6
         self._palette_is_red = False
         self._lut_now: List[OKLab] = []
+        self._palette_moving = False
         self.lut_version = 0
 
         self._last_time = 0.0
@@ -164,7 +165,7 @@ class LightEngine:
         self._color_step_target = 0.0
         self._streaks = 1.0
         self._level = 0.0
-        self._master = 1.0
+        self._master = 0.0          # fades the whole light in at launch, like the Mac
         self._kick = 0.0
         self._tempo = 0.0
         self._eq = [0.0] * 24
@@ -205,6 +206,7 @@ class LightEngine:
         self.set_palette(self.FALLBACK_PALETTE)
         with self._palette_lock:
             self._lut_now = list(self._lut_target)
+            self._palette_moving = False
             self.lut_version = 1
 
     # -------------------------------------------------------------- properties
@@ -271,10 +273,13 @@ class LightEngine:
             return self.lumn_ring([OKLab.from_srgb(c) for c in self._target_colors])
         return self._ring_colors(self._target_colors)
 
+    # OKLab(displayP3: (0.5, 0.4, 1)), Lumn's primary when there are no colours at all.
+    LUMN_FALLBACK = OKLab(0.6259620005297033, 0.06579912453062092, -0.22012165872495926)
+
     @staticmethod
     def lumn_ring(labs: Sequence[OKLab]) -> List[OKLab]:
         """Lumn's two-colour gradient: primary 60% / secondary 40%, smooth OKLab transitions."""
-        primary = labs[0] if labs else OKLab(0.66, 0.04, -0.18)
+        primary = labs[0] if labs else LightEngine.LUMN_FALLBACK
         secondary = labs[1] if len(labs) > 1 else primary
         out: List[OKLab] = []
         for i in range(LUT_SIZE):
@@ -299,6 +304,7 @@ class LightEngine:
 
     def _set_ring(self, lut_ring: List[OKLab]) -> None:
         self._lut_target = lut_ring
+        self._palette_moving = True
         lin = [c.linear_rgb for c in lut_ring]
         self._palette_luminance = sum(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] for c in lin) / max(len(lin), 1)
         self._palette_is_red = any((c[0] / max(c[0] + c[1] + c[2], 1e-4)) >= 0.8 for c in lin)
@@ -327,6 +333,8 @@ class LightEngine:
             self._system_checked = now
             self._reduce_motion = bool(self._reduce_motion_fn())
             self._energy_saver = bool(self._energy_saver_fn())
+        # The desktop's "reduce animation" preference stands in for both Reduce Motion and Dim
+        # Flashing Lights on the Mac: it makes every change gentle and stops the travelling lights.
         gentle = s.reduceFlashing or self._reduce_motion
 
         if mode != self._ring_mode:
@@ -339,25 +347,30 @@ class LightEngine:
             palette_lum = self._palette_luminance
             palette_red = self._palette_is_red
 
-        # Song-to-song crossfade of the whole rim, stop by stop in OKLab.
-        color_rate = 1.0 - math.exp(-dt / 0.3)
+        # Song-to-song crossfade of the whole rim, stop by stop in OKLab. A settled ring is reused
+        # for the rest of a track; during a fade only the stops that still differ are re-mapped.
         colors_moving = False
-        if len(self._lut_now) != len(target):
-            self._lut_now = list(target)
-            colors_moving = True
-        else:
-            for i in range(len(self._lut_now)):
-                a = self._lut_now[i]
-                b = target[i]
-                if abs(a.L - b.L) + abs(a.A - b.A) + abs(a.B - b.B) < 0.002:
-                    if a != b:
+        with self._palette_lock:
+            if self._palette_moving:
+                color_rate = 1.0 - math.exp(-dt / 0.3)
+                self._palette_moving = False
+                if len(self._lut_now) != len(target):
+                    self._lut_now = list(self._lut_now[:len(target)]) + list(target[len(self._lut_now):])
+                changed = False
+                for i in range(len(target)):
+                    a = self._lut_now[i]
+                    b = target[i]
+                    if a == b:
+                        continue
+                    if abs(a.L - b.L) + abs(a.A - b.A) + abs(a.B - b.B) < 0.002:
                         self._lut_now[i] = b
-                        colors_moving = True
-                    continue
-                colors_moving = True
-                self._lut_now[i] = a.mix(b, color_rate)
-        if colors_moving:
-            self.lut_version += 1
+                    else:
+                        self._lut_now[i] = a.mix(b, color_rate)
+                        self._palette_moving = True
+                    changed = True
+                if changed:
+                    self.lut_version += 1
+            colors_moving = self._palette_moving
 
         fade_target = 1.0 if s.enabled else 0.0
         self._master += (fade_target - self._master) * (1.0 - math.exp(-dt / 0.3))
@@ -414,7 +427,7 @@ class LightEngine:
                 self._grid_hit_count = 0
                 self._grid_miss_run = 0
                 self._last_grid_index = float("nan")
-            if beat.tempo_confidence > 0.45 and beat.period > 0.25 and self._pattern_misses < 2:
+            if beat.tempo_confidence > 0.2 and beat.period > 0.25 and self._pattern_misses < 2:
                 self._predict_pattern(t + ahead)
             if self._pending_pattern is not None and t - self._pending_pattern > 0.12:
                 if beat.kicks.nearest(self._pending_pattern, 0.07) is None:
@@ -561,6 +574,7 @@ class LightEngine:
             quality=Quality.level(s.quality),
             lumn=lumn,
             constellation=constellation,
+            proportional_album_color=self._balances_album_colors,
         )
         # Photosensitivity: never more than three flashes a second (WCAG 2.3.1).
         self._flash.limit(f, now, palette_lum, palette_red, gentle)

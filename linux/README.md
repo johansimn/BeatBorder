@@ -1,9 +1,10 @@
 # BeatBorder for Linux
 
-An album-colored glow around the edges of your Linux desktop, ported 1:1 from the macOS and
-Windows BeatBorder apps. It reads the song and cover art from MPRIS (Spotify, Cider/Apple Music,
-and other players), listens to the output monitor of PulseAudio/PipeWire to find the beat, and
-draws the same Lumn and neon rim lighting as the Mac and Windows versions.
+An album-colored glow around the edges of your Linux desktop, ported 1:1 from the macOS
+BeatBorder app. It reads the song and cover art from MPRIS (Spotify, Cider/Apple Music, and other
+players), listens to the music app's own PulseAudio/PipeWire stream to find the beat, and draws
+the same Constellation, Lumn and neon rim lighting as the Mac: the CPU rim raster is checked
+against the Mac's Metal shader frame by frame (`tools/parity`).
 
 ![BeatBorder Linux Settings, Welcome and mini player](docs/ui-windows-linux.png)
 
@@ -15,9 +16,12 @@ draws the same Lumn and neon rim lighting as the Mac and Windows versions.
   accents and kick drops), **Constellation** (twinkling album-colored stars and links with a
   shooting star), **Lumn** (wide, soft two-color 60/40 album wash that swells with the beat),
   Flow, Calm and Still.
-- **Themes and updates:** JSON theme import/export with colors, modes, width, glow, quality,
-  frame rate and resolution. The GitHub updater checks `main` from a git checkout; release builds
-  open the release page for the new version.
+- **Themes and updates:** `.beatborder.json` themes in the Mac's exact format (same keys, sorted
+  and pretty-printed like the Mac's encoder, Display P3 custom colors kept), read as strictly as
+  the Mac reads them, with the Mac's alerts. Updates come from the latest GitHub release like on
+  the Mac: an automatic check 4 s after launch at most once a day (silent when offline or up to
+  date), and **Check for Updates…** with the release notes and **Install Update / Later / View
+  Release**. Installing fast-forwards this git checkout and relaunches BeatBorder.
 - **Colors:** True Match, Vibrant and **True Whites & Blacks** OKLab album palettes shaped with
   the same rules as the Mac and Windows apps (true white and true black are kept exact in the last
   mode). Includes the **Use accent colors on white covers** option for True Match, Custom gradient,
@@ -33,13 +37,23 @@ draws the same Lumn and neon rim lighting as the Mac and Windows versions.
   rate. The engine still animates from display time, so motion stays smooth at the achieved rate.
 - **Media:** MPRIS track title, artist, album, playing state, position, duration, album art and
   play/pause/previous/next controls through `playerctl`.
-- **Windows/UI:** System tray icon with the full BeatBorder menu (same labels, checks, swatches
-  and timing controls as the Windows tray), the 480x640 dark grouped **Settings** window, the
-  520x560 first-run **Welcome** window, and the 320x96 translucent **Mini Player** with cover art,
-  title, artist, elapsed/total time and transport buttons.
+- **Tray menu:** the Mac's menu bar menu item for item: now playing with cover art (or
+  "Open Spotify" / "<App> isn't playing anything"), previous/play/next, Light On, Animation and
+  Colors (with subtitles and swatches), the inline Glow slider, the Beat Sync status line, Check
+  for Updates…, Settings… and Quit. A left click on the tray icon turns the light on or off;
+  everything else lives in Settings, as on the Mac.
+- **Windows:** the Mac's 480-point grouped **Settings** form (General, Light, Performance, Theme,
+  Beat, Displays, Updates, Accessibility and the GitHub star prompt, with the same controls,
+  ranges, value formats and notes), the 520x560 first-run **Welcome** window with its two steps
+  and launch-at-login switch, and the 320-point floating **Mini Player** with artwork, progress,
+  transport buttons, a hover close button, a context menu and a remembered position. Colors
+  follow the desktop's light or dark appearance.
 - **Desktop integration:** click-through edge-strip overlay across all displays or the main
-  display, open at login (XDG autostart), open log folder, JSON settings with import of Windows
-  PascalCase keys, single log file rotation, `--diagnostics` and an offline `--preview` renderer.
+  display; launch at login (XDG autostart); Reduce Flashing also applies whenever the desktop
+  turns animations off (GNOME `enable-animations`, KDE animation speed "instant"); the Power
+  Saver profile (power-profiles-daemon) caps the light at 30 fps like Low Power Mode; opening
+  BeatBorder again while it runs turns the light on and shows Settings; JSON settings that also
+  import a Windows `settings.json`; `--diagnostics` and an offline `--preview` renderer.
 
 ## Requirements
 
@@ -76,6 +90,10 @@ cd BeatBorder/linux
 ./run.sh            # starts the tray app and edge overlay
 ```
 
+Like the Mac, opening BeatBorder always turns the light on, and someone upgrading from an earlier
+version (an existing settings file) skips the welcome window. Nothing is asked of the music
+players or the audio system until the welcome window is done or reaches the step that needs it.
+
 `install.sh` installs a desktop entry under `$XDG_DATA_HOME/applications/beatborder.desktop`
 and an icon under `$XDG_DATA_HOME/icons/hicolor/scalable/apps/beatborder.svg`. The entry points
 at this checkout, so keep the folder in place or run `install.sh` again after moving it.
@@ -97,7 +115,7 @@ installed desktop entry records a custom venv path.
 
 Settings are stored in `$XDG_CONFIG_HOME/BeatBorder/settings.json` (normally
 `~/.config/BeatBorder/settings.json`); set `BEATBORDER_CONFIG` to use another file. Logs are
-written to `$XDG_DATA_HOME/BeatBorder/beatborder.log` (menu: **More → Open Log Folder**).
+written to `$XDG_DATA_HOME/BeatBorder/beatborder.log`.
 
 ## How it works
 
@@ -107,13 +125,20 @@ written to `$XDG_DATA_HOME/BeatBorder/beatborder.log` (menu: **More → Open Log
   `beat_state.py`, `light_engine.py` (beat envelope, predictions, flash governor, Lumn and
   neon frame state) and `rim_raster.py` (same four edge-strip raster as `Shader.swift` and
   `RimRaster.cs`, with the same Lumn and neon curves).
-- **Linux adapters:** `linux/mpris.py` polls `playerctl` for MPRIS sessions and parses metadata;
-  it loads cover art from `file://`, `data:` or `http(s)` URLs and extracts both palettes.
-  `linux/audio.py` runs `parec` on the default sink's monitor (`<sink>.monitor` or
-  `@DEFAULT_MONITOR@`) as 48 kHz mono float32 and feeds `BeatDetector` without writing audio
-  to disk. `linux/controller.py` wires settings, player, audio and engine together.
+- **Linux adapters:** `linux/mpris.py` follows the MPRIS players through `playerctl` (a
+  `--follow` stream for instant changes, polling every 2.5 s while something plays and every 15 s
+  otherwise), picks the player like the Mac (the playing one, the most recently started, else
+  the one played last), detects seeks, finds installed Spotify/Cider launchers for "Open <App>",
+  and loads cover art from `file://`, `data:` or `http(s)` URLs (resampled in linear light with
+  alpha weighting, like the Mac). `linux/audio.py` finds the player's playback stream with
+  `pactl list sink-inputs` and records only that stream (`parec --monitor-stream`) as 48 kHz mono
+  float32, measures the output sink's latency, and feeds `BeatDetector` without writing audio to
+  disk. `linux/desktop.py` reads the desktop's animation and power-profile settings and writes the
+  XDG autostart entry. `linux/controller.py` wires settings, player, audio and engine together
+  like the Mac's app delegate.
 - **UI:** `linux/qt_ui.py` implements the tray menu, Settings, Welcome, Mini Player and runtime;
-  `menu_model.py` is the platform-free menu definition shared with the parity tests;
+  `menu_model.py` (the menu) and `ui_text.py` (every window text) are platform-free and shared
+  with the tests;
   `linux/overlay.py` places four click-through Qt strip windows on each selected display and
   repaints them from `RimRaster` at the engine's requested frame rate.
 - **Fallback:** `linux/tk_ui.py` is the no-PyQt6 preview window. `preview.py` and `imageio.py`
@@ -121,28 +146,46 @@ written to `$XDG_DATA_HOME/BeatBorder/beatborder.log` (menu: **More → Open Log
 
 ## Linux desktop notes and limits
 
+These are the places where Linux can't do what macOS does, and what BeatBorder does instead.
+
 - **X11 vs Wayland:** the click-through overlay sets `X11BypassWindowManagerHint` and positions
   four frameless, always-on-top, input-transparent strip windows at screen edges. This works on
   X11 sessions and XWayland with a compositor. Native Wayland compositors generally do not let
   ordinary clients position always-on-top overlays without the `wlr-layer-shell` protocol;
   there the tray, settings and Mini Player still work, but a native Wayland layer-shell overlay
   is not implemented. Use an X11 session (or XWayland) for the full edge glow.
-- **Tray:** Qt's `QSystemTrayIcon` uses StatusNotifier/AppIndicator where available. GNOME may
-  need the AppIndicator/KStatusNotifierItem extension; the Settings window opens automatically
-  when no system tray is available. A left click toggles the light; the right-click menu mirrors
-  the Windows tray.
-- **Audio capture scope:** unlike the macOS per-app Core Audio tap, PulseAudio/PipeWire monitor
-  capture records the monitor of the default output sink, so all sound played to that sink is
-  analysed while the selected player is playing. Nothing is written to disk.
+- **Tray instead of the menu bar:** Qt's `QSystemTrayIcon` uses StatusNotifier/AppIndicator
+  where available. GNOME may need the AppIndicator/KStatusNotifierItem extension; the Settings
+  window opens automatically when no system tray is available. Keyboard shortcuts shown in the
+  menu (Ctrl+L, Ctrl+, and Ctrl+Q) work in the Settings window, since a tray has no app menu.
+  There is no About panel.
+- **Show in Dock:** Linux has no Dock icon for a tray app, so the switch is kept (its value
+  travels with your settings) but disabled, with a note that the tray icon toggles the light.
+- **Hide glow in screen recordings: unavailable.** X11 and Wayland screen recorders capture every
+  window and offer no equivalent of macOS's window sharing type, so the setting is kept for
+  parity but shown disabled and labelled "Not available on Linux" in Settings.
+- **HDR glow:** disabled (macOS-only); the overlay renders 8-bit sRGB. Custom colors saved by the
+  Mac as Display P3 (`p3:r,g,b`) are converted to sRGB, gamut-mapped in OKLab like the Mac does.
+- **Audio capture scope:** BeatBorder records only the music player's own stream when PulseAudio
+  or PipeWire names it (Spotify, Cider and most MPRIS players do). A player whose stream can't be
+  told apart (some sandboxed packages) falls back to the default output's monitor while it says
+  it's playing, which then includes other sounds. There are no audio permissions on Linux, so
+  the Mac's "denied" state and its "Allow" prompts have no Linux counterpart; the welcome
+  window's steps simply start reading the player and listening.
+- **Timing:** the output sink's reported latency (`pactl list sinks`) is compensated
+  automatically, like the Mac's device latency (35 ms when it can't be read). Bluetooth codecs
+  can add delay PulseAudio doesn't report; use Beat Timing or the 5 ms Earlier/Later buttons.
+- **Reduce Motion / Dim Flashing Lights / Low Power Mode / thermal state:** the desktop's
+  "animations off" setting (GNOME, Cinnamon, Budgie and other GTK desktops; KDE's instant
+  animation speed) stands in for Reduce Motion and Dim Flashing Lights, and power-profiles-daemon's
+  Power Saver profile for Low Power Mode. Linux has no system-wide thermal state, so the Mac's
+  60 fps cap under thermal pressure has no equivalent.
+- **Updates:** the Mac replaces its app bundle with the release zip; Linux runs from this folder,
+  so Install Update fast-forwards the git checkout and relaunches. A folder that isn't a clean
+  git checkout says so and offers the release page instead.
 - **Album art:** cover decoding uses Pillow, then Qt's image plugins, then the built-in PNG
   decoder. Keeping Pillow installed (as `install.sh` does) supports JPEG/WebP covers in all
   modes. When a new track has no cover, the previous cover and palettes are cleared.
-- **Timing:** Linux applies a 35 ms capture-path latency plus the user's Beat Timing offset;
-  unlike macOS it cannot read per-device output latency automatically. Use the Beat Timing
-  slider or the 5 ms Earlier/Later buttons for Bluetooth speakers or headphones.
-- **Hide from screenshots / Show in Dock:** stored and exposed in the UI for parity; enforcing
-  them depends on the X11/Wayland compositor and window manager and is best-effort. **HDR glow**
-  is disabled on Linux because the overlay renders in SDR sRGB.
 
 ## Tests
 
@@ -159,8 +202,13 @@ not installed:
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Covered areas: settings defaults and Windows-key migration, menu labels/checks/actions and color
-swatches, OKLab math and palette parity (True Match, Vibrant, True Whites & Blacks, exact
+Covered areas: settings defaults, Mac keys and Windows-key migration, the Mac's menu structure,
+status lines, tooltips and value labels, window texts, themes (Mac encoder output, strict
+decoding and alerts), the GitHub release updater (versions, errors, 24 h stamp, prompt, git
+install), launch at login, desktop animation/power-profile detection, player choice and seek
+rules, per-app stream capture and latency parsing, audio status and onboarding gating, light
+engine fade-in, prediction gate, palette settling and Lumn fallback, vDSP-scaled FFT magnitudes,
+alpha-weighted and resampled album analysis, menu labels/checks/actions and color swatches, OKLab math and palette parity (True Match, Vibrant, True Whites & Blacks, exact
 white/black presets and helpers, white-cover accents, fallback),
 deterministic album clustering, synthetic kick detection and timing/latency stamps, tempo lock,
 24-band output, light engine beat pulses, Lumn 60/40 ring and soft swell, flash limiting,
@@ -175,9 +223,11 @@ this workspace and need a Linux machine with X11, PulseAudio/PipeWire and MPRIS 
 `parec` capture against a live sink, `playerctl` against Spotify/Cider, actual `QSystemTrayIcon`
 hosting, multi-monitor X11 window placement/click-through, Wayland behavior, and launch-at-login.
 
-On this Mac, the numpy rim raster measured about 25 ms for all four strips at 2560x1440 with a
-60 pt rim (about 40 fps); a 1280x720 desktop is comfortably faster. The pure-Python path is kept
-for machines without numpy and is covered by the same pixel invariants.
+On this Mac (busy with other work at the time), one 2560x1440 frame at Maximum quality took about
+16-18 ms for Music Sync with a 60 pt rim, 21-24 ms for Lumn, 44-48 ms for a 240 pt neon rim and
+100-130 ms for Constellation (its star sprites are drawn per star), prepare and raster together;
+a 1280x720 desktop is about four times faster. The pure-Python path is kept for machines without
+numpy and is checked against the numpy path pixel for pixel.
 
 ## Artifact locations
 

@@ -174,8 +174,30 @@ def to_hex(c: RGB) -> str:
     return "#%02X%02X%02X" % (r, g, b)
 
 
-def parse_color(text: str) -> Optional[RGB]:
-    """Parse #RRGGBB and the Mac app's ``p3:r,g,b`` custom-gradient encoding (clipped to sRGB)."""
+# Linear Display P3 -> linear sRGB (D65), as CoreGraphics converts.
+_P3_TO_SRGB = (
+    (1.2249401763, -0.2249401763, 0.0),
+    (-0.0420569547, 1.0420569547, 0.0),
+    (-0.0196375546, -0.0786360456, 1.0982736002),
+)
+
+
+def p3_to_srgb(p3: RGB) -> RGB:
+    """Display P3 (gamma-encoded) to sRGB (gamma-encoded); out-of-gamut colours keep their
+    hue and lightness and lose only the chroma sRGB can't show."""
+    lin = [linear(_clamp(v, 0.0, 1.0)) for v in p3]
+    out = tuple(sum(_P3_TO_SRGB[r][k] * lin[k] for k in range(3)) for r in range(3))
+    if all(-1e-6 <= v <= 1.0 + 1e-6 for v in out):
+        return tuple(gamma(_clamp(v, 0.0, 1.0)) for v in out)  # type: ignore[return-value]
+    return OKLab.from_linear_srgb(out).gamut_mapped().srgb  # type: ignore[arg-type]
+
+
+def parse_color(text: Optional[str]) -> Optional[RGB]:
+    """Parse ``#RRGGBB`` and the Mac app's ``p3:r,g,b`` encoding of wide-gamut custom colours
+    (NSColor(encodedString:)); P3 colours are converted to the sRGB the Linux overlay shows."""
+    if not text:
+        return None
+    text = text.strip()
     if text.startswith("p3:"):
         parts = text[3:].split(",")
         if len(parts) != 3:
@@ -184,10 +206,9 @@ def parse_color(text: str) -> Optional[RGB]:
             vals = [float(p) for p in parts]
         except ValueError:
             return None
-        if any(v < 0.0 or v > 1.0 for v in vals):
-            # Best effort sRGB fallback for wide-gamut stored colours.
-            vals = [_clamp(v, 0.0, 1.0) for v in vals]
-        return (vals[0], vals[1], vals[2])
+        if not all(math.isfinite(v) for v in vals):
+            return None
+        return p3_to_srgb((vals[0], vals[1], vals[2]))
     return parse_hex(text)
 
 

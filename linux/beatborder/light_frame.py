@@ -27,6 +27,9 @@ class LightFrame:
     quality: int = 1
     lumn: bool = False
     constellation: bool = False
+    # Album palettes hold each colour's share of the rim, so the travelling lights keep the band's
+    # colour instead of carrying palette colours of their own (Overlay.swift's proportionalAlbumColor).
+    proportional_album_color: bool = False
 
     def clone(self) -> "LightFrame":
         f = LightFrame(**{**self.__dict__})
