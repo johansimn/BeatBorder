@@ -16,6 +16,8 @@ All six animation modes plus Equalizer Edges, one after another (34 s, silent):
 
 https://github.com/user-attachments/assets/49638965-370d-49cc-86ac-cf194e573b65
 
+▶ **[Full-resolution reel](../../releases/download/v1.3/BeatBorder-Screen-Modes.mp4)** (MP4, 3600 × 2338, 60 fps, 108 MB) · each mode on its own: [Music Sync](../../releases/download/v1.3/BeatBorder-Screen-musicSync.mp4) · [Lumn](../../releases/download/v1.3/BeatBorder-Screen-lumn.mp4) · [Constellation](../../releases/download/v1.3/BeatBorder-Screen-constellation.mp4) · [Equalizer Edges](../../releases/download/v1.3/BeatBorder-Screen-eq.mp4) · [Flow](../../releases/download/v1.3/BeatBorder-Screen-flow.mp4) · [Calm](../../releases/download/v1.3/BeatBorder-Screen-idle.mp4) · [Still](../../releases/download/v1.3/BeatBorder-Screen-still.mp4) · 🖼 **[Full-resolution stills](../../releases/download/v1.3/BeatBorder-Real-Stills.zip)** (ZIP, 16 MB)
+
 ### Up close
 
 **Music Sync.** Kicks flash the rim, the bass swells it and the highs make it shimmer.
@@ -32,22 +34,24 @@ https://github.com/user-attachments/assets/6977383d-66d0-4e9b-97af-07e5d23a74a6
 
 ### Every mode
 
+Click a picture for that mode's full-resolution 10-second clip.
+
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-music-sync.jpg" alt="Music Sync mode, recorded live" width="100%"><br><strong>Music Sync</strong><br><sub>Pulses with the beat of what's playing.</sub></td>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-lumn.jpg" alt="Lumn mode, recorded live" width="100%"><br><strong>Lumn</strong><br><sub>A wide, soft two-colour wash from the album art (60 / 40) that fades in from the bezel and swells with each beat.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-musicSync.mp4"><img src="docs/media/real/beatborder-music-sync.jpg" alt="Music Sync mode, recorded live" width="100%"></a><br><strong>Music Sync</strong><br><sub>Pulses with the beat of what's playing.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-lumn.mp4"><img src="docs/media/real/beatborder-lumn.jpg" alt="Lumn mode, recorded live" width="100%"></a><br><strong>Lumn</strong><br><sub>A wide, soft two-colour wash from the album art (60 / 40) that fades in from the bezel and swells with each beat.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-constellation.jpg" alt="Constellation mode, recorded live" width="100%"><br><strong>Constellation</strong><br><sub>Stars link and twinkle around the rim with the beat. It's subtle on purpose and leaves the middle of the screen clear.</sub></td>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-equalizer-edges.jpg" alt="Music Sync with Equalizer Edges, recorded live" width="100%"><br><strong>Equalizer Edges</strong><br><sub>An option for Music Sync: the whole rim becomes a 24-band equalizer.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-constellation.mp4"><img src="docs/media/real/beatborder-constellation.jpg" alt="Constellation mode, recorded live" width="100%"></a><br><strong>Constellation</strong><br><sub>Stars link and twinkle around the rim with the beat. It's subtle on purpose and leaves the middle of the screen clear.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-eq.mp4"><img src="docs/media/real/beatborder-equalizer-edges.jpg" alt="Music Sync with Equalizer Edges, recorded live" width="100%"></a><br><strong>Equalizer Edges</strong><br><sub>An option for Music Sync: the whole rim becomes a 24-band equalizer.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-flow.jpg" alt="Flow mode, recorded live" width="100%"><br><strong>Flow</strong><br><sub>The album colours drift slowly around the screen.</sub></td>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-calm.jpg" alt="Calm mode, recorded live" width="100%"><br><strong>Calm</strong><br><sub>Slow, gentle breathing.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-flow.mp4"><img src="docs/media/real/beatborder-flow.jpg" alt="Flow mode, recorded live" width="100%"></a><br><strong>Flow</strong><br><sub>The album colours drift slowly around the screen.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-idle.mp4"><img src="docs/media/real/beatborder-calm.jpg" alt="Calm mode, recorded live" width="100%"></a><br><strong>Calm</strong><br><sub>Slow, gentle breathing.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-still.jpg" alt="Still mode, recorded live" width="100%"><br><strong>Still</strong><br><sub>A steady glow.</sub></td>
-<td width="50%" valign="top"><img src="docs/media/real/beatborder-constellation-closeup.jpg" alt="Close-up of the top-right quarter in Constellation mode" width="100%"><br><strong>Constellation, close-up still</strong><br><sub>The top-right quarter of the Constellation frame above, at full resolution.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-still.mp4"><img src="docs/media/real/beatborder-still.jpg" alt="Still mode, recorded live" width="100%"></a><br><strong>Still</strong><br><sub>A steady glow.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-constellation.mp4"><img src="docs/media/real/beatborder-constellation-closeup.jpg" alt="Close-up of the top-right quarter in Constellation mode" width="100%"></a><br><strong>Constellation, close-up still</strong><br><sub>The top-right quarter of the Constellation frame above, at full resolution.</sub></td>
 </tr>
 </table>
 
