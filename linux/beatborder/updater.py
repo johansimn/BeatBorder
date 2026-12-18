@@ -1,12 +1,17 @@
-"""GitHub auto-updater for BeatBorder for Linux.
+"""GitHub updates for BeatBorder for Linux, the Mac's Updater (Sources/Updater.swift).
 
-The Linux app runs from a source checkout (``run.sh`` -> ``python -m beatborder``). The updater
-checks GitHub for new commits on ``main`` and compares them with the local git HEAD. If the
-checkout is clean, installing runs ``git pull --ff-only`` and asks the user to restart. When the
-app is not running from a git checkout, it checks the latest GitHub release and opens the release
-page instead of replacing files.
+Like the Mac, BeatBorder asks GitHub for the latest release, compares its tag with this build's
+version, and offers it with the release notes: "Install Update", "Later" or "View Release".
+Automatic checks run 4 s after launch, at most once per 24 hours, and stay silent when there is
+no update or the network fails; a manual check always shows its result. The time of the last
+successful check is only written after GitHub answered.
 
-No Qt imports here: the pure logic is covered by tests and the Qt front end wraps it in dialogs.
+The Mac replaces BeatBorder.app with the release's zip. The Linux app runs from its source
+folder (``install.sh`` / ``run.sh``), so the closest equivalent of installing is a fast-forward of
+that git checkout (``git pull --ff-only``) followed by a relaunch. A folder that isn't a clean git
+checkout can't update itself; BeatBorder then says so and offers the release page.
+
+No Qt imports here: the logic is covered by tests and the Qt front end shows the alerts.
 """
 
 from __future__ import annotations
@@ -14,10 +19,11 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from . import __version__
 from .applog import log, log_dir
@@ -25,96 +31,188 @@ from .applog import log, log_dir
 OWNER = "johansimn"
 REPO = "BeatBorder"
 REPO_URL = "https://github.com/%s/%s" % (OWNER, REPO)
-RELEASES_URL = "https://api.github.com/repos/%s/%s/releases?per_page=30" % (OWNER, REPO)
-MAIN_COMMIT_URL = "https://api.github.com/repos/%s/%s/commits/main" % (OWNER, REPO)
+LATEST_URL = "https://api.github.com/repos/%s/%s/releases/latest" % (OWNER, REPO)
 RELEASES_PAGE = REPO_URL + "/releases/latest"
 CHECK_INTERVAL_SECONDS = 24 * 3600
-USER_AGENT = "BeatBorder-Linux-Updater"
+AUTO_CHECK_DELAY_SECONDS = 4.0
+NOTES_LIMIT = 3500
 
-JsonFetcher = Callable[[str], Any]
+# Alert texts, as the Mac shows them.
+UP_TO_DATE_TITLE = "BeatBorder is up to date"
+CHECK_FAILED_TITLE = "Couldn't check for updates"
+INSTALL_BUTTON = "Install Update"
+LATER_BUTTON = "Later"
+VIEW_BUTTON = "View Release"
+
+# (status, parsed JSON or None); raises OSError/URLError when there's no answer at all.
+Fetcher = Callable[[str], Tuple[int, Any]]
 GitRunner = Callable[[List[str], Path], Tuple[int, str, str]]
 
 
+class UpdateError(Exception):
+    """A failed check, with the Mac's user-facing message."""
+
+
 @dataclass
-class UpdateInfo:
-    available: bool = False
-    kind: str = ""                 # "git" or "release"
-    version: str = ""
-    tag: str = ""
+class Release:
+    tag: str
+    name: str = ""
     notes: str = ""
     url: str = RELEASES_PAGE
-    can_install: bool = False
-    message: str = ""
-    remote_sha: str = ""
-    local_sha: str = ""
-    asset_url: str = ""
+    assets: List[str] = field(default_factory=list)
+
+    @property
+    def version(self) -> str:
+        return display_version(self.tag)
 
 
 def current_version() -> str:
     return __version__
 
 
-def parse_version(tag: str) -> Tuple[int, int, int]:
-    text = (tag or "").strip()
-    if text[:1].lower() == "v":
-        text = text[1:]
-    for sep in ("-", "+", " "):
-        if sep in text:
-            text = text.split(sep, 1)[0]
-    parts = text.split(".")
-    numbers = []
-    for part in parts[:3]:
-        digits = "".join(ch for ch in part if ch.isdigit())
-        numbers.append(int(digits) if digits else 0)
-    while len(numbers) < 3:
-        numbers.append(0)
-    return numbers[0], numbers[1], numbers[2]
+# --------------------------------------------------------------------------------- versions
+
+
+def display_version(tag: str) -> str:
+    trimmed = (tag or "").strip()
+    return trimmed[1:] if trimmed[:1] in ("v", "V") else trimmed
+
+
+def _components(version: str) -> List[int]:
+    core = display_version(version).split("-", 1)[0]
+    out = []
+    for part in core.split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(0)
+    return out
+
+
+def is_newer(remote: str, local: str) -> bool:
+    """Updater.isNewer: True when ``remote`` is a newer version than ``local``."""
+    r, l = _components(remote), _components(local)
+    for i in range(max(len(r), len(l))):
+        a = r[i] if i < len(r) else 0
+        b = l[i] if i < len(l) else 0
+        if a != b:
+            return a > b
+    return False
+
+
+# ------------------------------------------------------------------------------ the 24 h stamp
 
 
 def last_check_path() -> Path:
     return log_dir() / "update-check.txt"
 
 
-def is_due_for_auto_check(now: Optional[float] = None, path: Optional[Path] = None) -> bool:
-    target = path or last_check_path()
+def last_check(path: Optional[Path] = None) -> float:
     try:
-        if not target.exists():
-            return True
-        stamp = float(target.read_text(encoding="utf-8").strip())
-        return (time.time() if now is None else now) - stamp >= CHECK_INTERVAL_SECONDS
+        return float((path or last_check_path()).read_text(encoding="utf-8").strip())
     except Exception:
-        return True
+        return 0.0
+
+
+def is_due_for_auto_check(now: Optional[float] = None, path: Optional[Path] = None) -> bool:
+    last = last_check(path)
+    return last <= 0 or (time.time() if now is None else now) - last >= CHECK_INTERVAL_SECONDS
 
 
 def mark_checked(now: Optional[float] = None, path: Optional[Path] = None) -> None:
     target = path or last_check_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(str(int(time.time() if now is None else now)), encoding="utf-8")
+        target.write_text(repr(float(time.time() if now is None else now)), encoding="utf-8")
     except Exception:
         pass
+
+
+# ----------------------------------------------------------------------------------- checking
+
+
+def fetch_url(url: str, timeout: float = 20.0) -> Tuple[int, Any]:
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "BeatBorder/%s" % current_version(),
+        "Accept": "application/vnd.github+json",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    try:
+        return status, json.loads(raw.decode("utf-8"))
+    except Exception:
+        return status, None
+
+
+def fetch_latest(fetch: Optional[Fetcher] = None) -> Release:
+    """GET releases/latest, with the Mac's messages for GitHub's answers."""
+    try:
+        status, data = (fetch or fetch_url)(LATEST_URL)
+    except UpdateError:
+        raise
+    except Exception as exc:
+        reason = getattr(exc, "reason", None) or exc
+        raise UpdateError(str(reason) or "The network connection was lost.")
+    if status == 404:
+        raise UpdateError("No BeatBorder release was found on GitHub.")
+    if status in (403, 429):
+        raise UpdateError("GitHub's request limit was reached. Try again later.")
+    if status != 200:
+        raise UpdateError("GitHub returned HTTP %d." % status)
+    if (not isinstance(data, dict) or not isinstance(data.get("tag_name"), str)
+            or not isinstance(data.get("html_url"), str) or not isinstance(data.get("assets"), list)):
+        raise UpdateError("The release information from GitHub could not be read.")
+    assets = [str(a.get("name") or "") for a in data["assets"] if isinstance(a, dict)]
+    body = data.get("body")
+    return Release(tag=data["tag_name"], name=str(data.get("name") or ""),
+                   notes=body if isinstance(body, str) else "", url=data["html_url"], assets=assets)
+
+
+@dataclass
+class CheckResult:
+    release: Optional[Release]     # newer release, or None when up to date
+    local: str
+
+
+def check(fetch: Optional[Fetcher] = None, *, current: Optional[str] = None,
+          stamp: Optional[Path] = None, now: Optional[float] = None) -> CheckResult:
+    """One check. Raises UpdateError; the 24 h stamp is written only after GitHub answered."""
+    local = current or current_version()
+    release = fetch_latest(fetch)
+    mark_checked(now, stamp)
+    return CheckResult(release if is_newer(release.tag, local) else None, local)
+
+
+def prompt_texts(release: Release, local: str) -> Tuple[str, str]:
+    """Title and text of the "update available" alert."""
+    notes = (release.notes or "").strip()
+    clipped = notes[:NOTES_LIMIT] + "\u2026" if len(notes) > NOTES_LIMIT else notes
+    text = "You have %s." % local + ("\n\n" + clipped if clipped else "")
+    return "BeatBorder %s is available" % release.version, text
+
+
+def up_to_date_text(local: str) -> str:
+    return "You have the latest version (%s)." % local
+
+
+# --------------------------------------------------------------------------------- installing
 
 
 def _default_run_git(args: List[str], repo: Path) -> Tuple[int, str, str]:
     try:
         proc = subprocess.run(["git", "-C", str(repo)] + list(args),
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=120)
         return proc.returncode, proc.stdout or "", proc.stderr or ""
     except Exception as exc:
         return 1, "", str(exc)
 
 
-def _run_git(runner: Optional[GitRunner], repo: Path, args: List[str]) -> Tuple[int, str, str]:
-    if runner is not None:
-        try:
-            return runner(args, repo)
-        except Exception as exc:
-            return 1, "", str(exc)
-    return _default_run_git(args, repo)
-
-
 def find_repo_dir(start: Optional[Path] = None) -> Optional[Path]:
-    """Walk up from this module to find the git checkout that contains the Linux app."""
+    """The git checkout that contains the Linux app, if it runs from one."""
     path = (start or Path(__file__).resolve()).resolve()
     if path.is_file():
         path = path.parent
@@ -127,140 +225,31 @@ def find_repo_dir(start: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-def is_checkout(repo_dir: Path) -> bool:
-    return bool(repo_dir and (repo_dir / ".git").exists())
-
-
-def fetch_json_url(url: str, timeout: float = 15.0) -> Any:
-    request = urllib.request.Request(url, headers={
-        "User-Agent": USER_AGENT,
-        "Accept": "application/vnd.github+json",
-    })
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def _release_notes(text: Any, fallback: str = "A new version of BeatBorder is ready.") -> str:
-    if not isinstance(text, str) or not text.strip():
-        return fallback
-    return text.strip()
-
-
-def _check_git(repo_dir: Path, fetch: JsonFetcher, runner: Optional[GitRunner]) -> Optional[UpdateInfo]:
-    code, head, _err = _run_git(runner, repo_dir, ["rev-parse", "HEAD"])
-    local_sha = head.strip() if code == 0 else ""
-    data = fetch(MAIN_COMMIT_URL)
-    if not isinstance(data, dict):
-        return None
-    remote_sha = str(data.get("sha") or "").strip()
-    if not remote_sha:
-        return None
-    if local_sha and local_sha == remote_sha:
-        return None
-    message = ""
-    commit = data.get("commit")
-    if isinstance(commit, dict):
-        message = str(commit.get("message") or "").splitlines()[0].strip() if commit.get("message") else ""
-    notes = message or "New changes are available on GitHub main."
-    return UpdateInfo(
-        available=True,
-        kind="git",
-        version=current_version(),
-        notes=notes,
-        url=str(data.get("html_url") or REPO_URL),
-        can_install=True,
-        message="New BeatBorder changes are available on GitHub main.",
-        remote_sha=remote_sha,
-        local_sha=local_sha,
-    )
-
-
-def _check_release(fetch: JsonFetcher, current: str) -> Optional[UpdateInfo]:
-    data = fetch(RELEASES_URL)
-    releases = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
-    current_ver = parse_version(current)
-    best: Optional[Dict[str, Any]] = None
-    best_ver = current_ver
-    for rel in releases:
-        if not isinstance(rel, dict) or rel.get("draft"):
-            continue
-        tag = str(rel.get("tag_name") or "")
-        version = parse_version(tag)
-        if version <= best_ver:
-            continue
-        best = rel
-        best_ver = version
-    if best is None:
-        return None
-    tag = str(best.get("tag_name") or "")
-    version = ".".join(str(x) for x in best_ver)
-    asset_url = ""
-    assets = best.get("assets")
-    if isinstance(assets, list):
-        for asset in assets:
-            if not isinstance(asset, dict):
-                continue
-            name = str(asset.get("name") or "").lower()
-            if "linux" in name and (name.endswith(".zip") or name.endswith(".tar.gz") or name.endswith(".tgz")):
-                asset_url = str(asset.get("browser_download_url") or "")
-                break
-    return UpdateInfo(
-        available=True,
-        kind="release",
-        version=version,
-        tag=tag,
-        notes=_release_notes(best.get("body")),
-        url=str(best.get("html_url") or RELEASES_PAGE),
-        can_install=False,
-        message="BeatBorder %s is available." % (version or tag),
-        asset_url=asset_url,
-    )
-
-
-def check_for_update(store: Any = None, *, repo_dir: Optional[Path] = None,
-                     fetch_json: Optional[JsonFetcher] = None,
-                     run_git: Optional[GitRunner] = None,
-                     current: Optional[str] = None) -> UpdateInfo:
-    """Check GitHub for an update.
-
-    In a git checkout, compares the local HEAD with GitHub's ``main`` commit and offers a
-    ``git pull --ff-only`` install. Otherwise checks the latest GitHub release and returns a
-    release-page link. Network errors propagate so manual checks can show them; auto-checks log
-    them silently in the Qt layer. Successful checks stamp the 24-hour timer.
-    """
-    fetch = fetch_json or fetch_json_url
-    version = current or current_version()
+def install(release: Release, repo_dir: Optional[Path] = None,
+            runner: Optional[GitRunner] = None) -> Tuple[bool, str]:
+    """Bring the checkout up to the release. Returns (ok, reason when it can't)."""
+    run = runner or _default_run_git
     repo = repo_dir if repo_dir is not None else find_repo_dir()
-    if repo is not None and is_checkout(repo):
-        git_update = _check_git(repo, fetch, run_git)
-        if git_update is not None and git_update.available:
-            mark_checked()
-            return git_update
-    release_update = _check_release(fetch, version)
-    mark_checked()
-    if release_update is not None and release_update.available:
-        return release_update
-    return UpdateInfo(available=False, message="BeatBorder %s is up to date." % version)
-
-
-def install_git_update(repo_dir: Optional[Path] = None,
-                       runner: Optional[GitRunner] = None) -> Tuple[bool, str]:
-    """Pull the latest main into a clean git checkout. Returns (ok, user-facing message)."""
-    repo = repo_dir if repo_dir is not None else find_repo_dir()
-    if repo is None or not is_checkout(repo):
-        return (False, "BeatBorder is not running from a git checkout. "
-                       "Download the latest version from GitHub:\n%s" % RELEASES_PAGE)
-    code, status, _err = _run_git(runner, repo, ["status", "--porcelain"])
+    if repo is None:
+        return False, "BeatBorder isn't running from a git checkout, so it can't replace itself."
+    code, status, _ = run(["status", "--porcelain", "--untracked-files=no"], repo)
     if code != 0:
-        return (False, "Couldn't inspect the BeatBorder checkout. Run \"git status\" in %s." % repo)
+        return False, "BeatBorder couldn't read its git checkout in %s." % repo
     if status.strip():
-        return (False, "BeatBorder has local changes. Commit or stash them before updating.")
-    code, out, err = _run_git(runner, repo, ["pull", "--ff-only"])
-    if code == 0:
-        return (True, "Updated BeatBorder from GitHub.\n\nRestart BeatBorder to use the new version.")
-    detail = (err or out).strip()
-    return (False, "Couldn't update automatically.%s" % (("\n\n" + detail) if detail else ""))
+        return False, "The BeatBorder folder (%s) has local changes, so it can't replace itself." % repo
+    code, out, err = run(["pull", "--ff-only", "--tags"], repo)
+    if code != 0:
+        detail = (err or out).strip().splitlines()
+        return False, "Couldn't update the BeatBorder folder." + ((" " + detail[-1]) if detail else "")
+    log("Updated the checkout to %s" % release.tag)
+    return True, ""
+
+
+def cannot_install_texts(release: Release, reason: str) -> Tuple[str, str]:
+    """The Mac's "can't replace itself" alert, for a folder that can't be updated in place."""
+    return ("BeatBorder %s is ready" % release.version,
+            reason + " Download the new version from its release page to finish.")
 
 
 def log_auto_check_error(exc: BaseException) -> None:
-    log("Automatic update check failed: %s" % exc)
+    log("Update check failed: %s" % exc)

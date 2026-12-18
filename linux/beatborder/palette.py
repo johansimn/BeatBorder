@@ -31,17 +31,22 @@ def _round_half_up(x: float) -> int:
     return int(math.floor(x + 0.5)) if x >= 0 else int(math.ceil(x - 0.5))
 
 
-def analyse_pixels(width: int, height: int, rgb: Sequence[int]) -> List[Region]:
-    """Cluster a tightly packed RGB (3 bytes/pixel or an iterable of (r,g,b) floats 0..1).
+def analyse_pixels(width: int, height: int, rgb: Sequence[int],
+                   alpha: Optional[Sequence[int]] = None) -> List[Region]:
+    """Cluster a tightly packed RGB buffer (3 bytes per pixel), optionally with an alpha byte per
+    pixel.
 
-    Mirrors ``Palette.Analyse``: pixels go into 32x32x32 OKLab micro-cells, then deterministic
-    weighted k-means++ (k <= 24, 14 iterations) produces colour regions, largest first.
+    Mirrors ``Palette.analyse``: pixels go into 32x32x32 OKLab micro-cells weighted by their
+    alpha (nearly transparent ones are skipped), then deterministic weighted k-means++ (k <= 24,
+    14 iterations) produces colour regions, largest first.
     """
     if width <= 0 or height <= 0:
         return []
     expected = width * height * 3
     if len(rgb) < expected:
         return []
+    if alpha is not None and len(alpha) < width * height:
+        alpha = None
 
     bins = 32
     sums = [[0.0, 0.0, 0.0] for _ in range(bins * bins * bins)]
@@ -51,6 +56,11 @@ def analyse_pixels(width: int, height: int, rgb: Sequence[int]) -> List[Region]:
     # Local bindings keep the 640x640 hot loop as fast as pure Python allows.
     from_srgb = OKLab.from_srgb
     for i in range(width * height):
+        weight = 1.0
+        if alpha is not None:
+            weight = alpha[i] / 255.0
+            if weight <= 0.05:
+                continue
         off = i * 3
         r = rgb[off] / 255.0
         g = rgb[off + 1] / 255.0
@@ -65,10 +75,10 @@ def analyse_pixels(width: int, height: int, rgb: Sequence[int]) -> List[Region]:
         if weights[key] == 0.0:
             occupied.append(key)
         s = sums[key]
-        s[0] += lab.L
-        s[1] += lab.A
-        s[2] += lab.B
-        weights[key] += 1.0
+        s[0] += lab.L * weight
+        s[1] += lab.A * weight
+        s[2] += lab.B * weight
+        weights[key] += weight
 
     if not occupied:
         return []
@@ -99,7 +109,7 @@ def analyse_pixels(width: int, height: int, rgb: Sequence[int]) -> List[Region]:
             if score > best_score:
                 best_score = score
                 best = i
-        if best_score <= 1e-12:
+        if best_score <= 1e-6:
             break
         chosen = points[best][0]
         centres.append(chosen)
@@ -472,8 +482,9 @@ def fallback_palette() -> List[RGB]:
     return [hex_rgb(0x7F5AF0), hex_rgb(0x2CB1FF), hex_rgb(0xFF6AD5)]
 
 
-def extract_both_pixels(width: int, height: int, rgb: Sequence[int]) -> Tuple[List[Region], List[Region], List[Region]]:
-    analysed = analyse_pixels(width, height, rgb)
+def extract_both_pixels(width: int, height: int, rgb: Sequence[int],
+                        alpha: Optional[Sequence[int]] = None) -> Tuple[List[Region], List[Region], List[Region]]:
+    analysed = analyse_pixels(width, height, rgb, alpha)
     return (lights(analysed, "trueMatch"),
             lights(analysed, "vibrant"),
             lights(analysed, "trueNeutrals"))

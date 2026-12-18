@@ -161,6 +161,40 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual([(r.lab, r.share, r.is_white) for r in a[2]],
                          [(r.lab, r.share, r.is_white) for r in b[2]])
 
+    def test_transparent_pixels_are_weighted_by_alpha(self):
+        # Half the cover is a fully transparent red: like the Mac, it must not count at all.
+        rgb = blocks(16, 16, (20, 60, 200), [(0, 0, 8, 16, (255, 0, 0))])
+        alpha = bytes((0 if x < 8 else 255) for y in range(16) for x in range(16))
+        regions = palette.analyse_pixels(16, 16, rgb, alpha)
+        self.assertEqual(len(regions), 1)
+        self.assertLess(regions[0].lab.B, -0.1)                     # blue only
+        half = bytes((128 if x < 8 else 255) for y in range(16) for x in range(16))
+        weighted = palette.analyse_pixels(16, 16, rgb, half)
+        red = max(weighted, key=lambda r: r.lab.A)
+        self.assertAlmostEqual(red.share, 128 / (128 + 255), delta=0.01)
+
+    def test_large_covers_are_resampled_like_the_mac(self):
+        try:
+            from PIL import Image
+        except Exception:
+            self.skipTest("Pillow is not installed")
+        import io
+        from beatborder.imageio import load_for_palette_rgba
+        im = Image.new("RGB", (1024, 768))
+        px = im.load()
+        for y in range(768):
+            for x in range(1024):
+                px[x, y] = (255, 255, 255) if (x + y) % 2 else (0, 0, 0)
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        w, h, rgb, alpha = load_for_palette_rgba(buf.getvalue())
+        self.assertEqual((w, h), (512, 384))
+        self.assertIsNone(alpha)
+        # Averaged in linear light, a fine black/white checkerboard is mid grey (~188), not a
+        # random pick of black or white pixels.
+        mid = rgb[(192 * 512 + 256) * 3]
+        self.assertTrue(170 <= mid <= 200, mid)
+
     def test_fallback_palette_hex(self):
         self.assertEqual([to_hex(c) for c in palette.fallback_palette()],
                          ["#7F5AF0", "#2CB1FF", "#FF6AD5"])
