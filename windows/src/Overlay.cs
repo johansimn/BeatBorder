@@ -24,6 +24,8 @@ sealed class OverlayRenderer : IDisposable
     double lastTopmost;
     RenderResolution? laidOutResolution;
     Quality? laidOutQuality;
+    volatile bool locked;
+    Native.DWM_TIMING_INFO timing;
 
     public OverlayRenderer(LightEngine engine)
     {
@@ -37,6 +39,35 @@ sealed class OverlayRenderer : IDisposable
     public void Wake() => wake.Set();
 
     public void RequestLayout() { layoutRequested = true; wake.Set(); }
+
+    /// The session is locked: nothing to see, so stop drawing until it's unlocked (the Mac pauses
+    /// its display links on com.apple.screenIsLocked).
+    public void SetLocked(bool value) { locked = value; wake.Set(); }
+
+    /// When a frame drawn now reaches the glass: the next vblank, when DWM composes it, plus one
+    /// refresh to scan it out (the Mac animates for the display link's target plus one refresh until
+    /// it has measured the present delay). Falls back to a 60 Hz guess.
+    double DisplayTime(double now)
+    {
+        try
+        {
+            timing.cbSize = (uint)Marshal.SizeOf<Native.DWM_TIMING_INFO>();
+            if (Native.DwmGetCompositionTimingInfo(IntPtr.Zero, ref timing) == 0 && timing.qpcRefreshPeriod > 0)
+            {
+                double freq = System.Diagnostics.Stopwatch.Frequency;
+                double period = timing.qpcRefreshPeriod / freq;
+                double vblank = timing.qpcVBlank / freq;
+                if (period >= 1.0 / 1000 && period <= 0.1 && Math.Abs(now - vblank) < 1)
+                {
+                    double next = vblank + Math.Ceiling((now - vblank) / period) * period;
+                    if (next <= now) next += period;
+                    return next + period;
+                }
+            }
+        }
+        catch { }
+        return now + 1.5 / 60;
+    }
 
     public void Dispose()
     {
@@ -72,14 +103,18 @@ sealed class OverlayRenderer : IDisposable
             double frameStart = Clock.Now;
             Pump();
             var s = Settings.Current;
-            if (layoutRequested || s.Resolution != laidOutResolution || s.Quality != laidOutQuality)
+            if (layoutRequested)
             {
                 layoutRequested = false;
                 Layout(s);
             }
+            if (locked)
+            {
+                wake.WaitOne(250);
+                continue;
+            }
 
-            // Frames reach the glass about a refresh after now.
-            var f = engine.Frame(frameStart + 1.0 / 60);
+            var f = engine.Frame(DisplayTime(frameStart));
             bool visible = engine.Master > 0 || s.Enabled;
 
             if (s.HideFromCapture != captureHidden)
@@ -88,8 +123,11 @@ sealed class OverlayRenderer : IDisposable
                 foreach (var m in monitors) m.SetCaptureHidden(captureHidden);
             }
 
-            foreach (var m in monitors)
-                if (MathF.Abs(m.Raster.LaidOutThickness - f.Thickness) > 0.01f || m.Raster.Mode != s.Mode) { Layout(s); break; }
+            // Width, mode, resolution or quality changed: new strips in the same windows (the Mac
+            // resizes its layers; recreating the windows would flicker on every slider step).
+            if (s.Resolution != laidOutResolution || s.Quality != laidOutQuality
+                || monitors.Exists(m => MathF.Abs(m.Raster.LaidOutThickness - f.Thickness) > 0.01f || m.Raster.Mode != s.Mode))
+                Relayout(s);
 
             if (visible)
             {
@@ -186,12 +224,7 @@ sealed class OverlayRenderer : IDisposable
             try
             {
                 int physW = Math.Max(4, rect.Right - rect.Left), physH = Math.Max(4, rect.Bottom - rect.Top);
-                float logicalW = physW / scale, logicalH = physH / scale;
-                float renderScale = s.Resolution.RenderScale(logicalW, logicalH, scale, s.Quality);
-                int renderW = Math.Max(4, (int)MathF.Round(logicalW * renderScale));
-                int renderH = Math.Max(4, (int)MathF.Round(logicalH * renderScale));
-                var raster = new RimRaster(renderW, renderH, renderScale, (float)s.Thickness, s.Mode);
-                var m = new MonitorRim(rect.Left, rect.Top, raster, physW, physH);
+                var m = new MonitorRim(rect.Left, rect.Top, MakeRaster(s, physW, physH, scale), physW, physH, scale);
                 m.SetCaptureHidden(captureHidden);
                 monitors.Add(m);
             }
@@ -200,18 +233,71 @@ sealed class OverlayRenderer : IDisposable
         Log.Write($"Laid out {monitors.Count} display(s)");
     }
 
+    static RimRaster MakeRaster(SettingsData s, int physW, int physH, float scale)
+    {
+        float logicalW = physW / scale, logicalH = physH / scale;
+        float renderScale = s.Resolution.RenderScale(logicalW, logicalH, scale, s.Quality);
+        int renderW = Math.Max(4, (int)MathF.Round(logicalW * renderScale));
+        int renderH = Math.Max(4, (int)MathF.Round(logicalH * renderScale));
+        return new RimRaster(renderW, renderH, renderScale, (float)s.Thickness, s.Mode);
+    }
+
+    /// New rasters for the same displays, keeping their windows.
+    void Relayout(SettingsData s)
+    {
+        laidOutResolution = s.Resolution;
+        laidOutQuality = s.Quality;
+        foreach (var m in monitors)
+        {
+            try { m.Replace(MakeRaster(s, m.PhysicalWidth, m.PhysicalHeight, m.Scale)); }
+            catch (Exception e)
+            {
+                Log.Write("Couldn't resize a display's strips: " + e.Message);
+                layoutRequested = true;
+            }
+        }
+    }
+
     /// One display: a layered window and bitmap per strip of its raster.
     sealed class MonitorRim : IDisposable
     {
-        public readonly RimRaster Raster;
+        public RimRaster Raster { get; private set; }
+        public readonly int PhysicalWidth, PhysicalHeight;
+        public readonly float Scale;
         readonly int left, top;
         readonly int[] winLeft = new int[4], winTop = new int[4], winW = new int[4], winH = new int[4];
         readonly IntPtr[] hwnd = new IntPtr[4], memDC = new IntPtr[4], dib = new IntPtr[4], oldBitmap = new IntPtr[4], bits = new IntPtr[4], scratch = new IntPtr[4];
 
-        public MonitorRim(int left, int top, RimRaster raster, int physW, int physH)
+        public MonitorRim(int left, int top, RimRaster raster, int physW, int physH, float scale)
         {
             this.left = left; this.top = top; Raster = raster;
-            float fx = physW / (float)raster.W, fy = physH / (float)raster.H;
+            PhysicalWidth = physW; PhysicalHeight = physH; Scale = scale;
+            Place();
+            for (int s = 0; s < 4; s++)
+            {
+                hwnd[s] = Native.CreateWindowEx(
+                    Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE,
+                    ClassName, "BeatBorder", Native.WS_POPUP, winLeft[s], winTop[s], winW[s], winH[s],
+                    IntPtr.Zero, IntPtr.Zero, Native.GetModuleHandle(null), IntPtr.Zero);
+                if (hwnd[s] == IntPtr.Zero) throw new InvalidOperationException("CreateWindowEx failed: " + Marshal.GetLastWin32Error());
+            }
+            Allocate();
+        }
+
+        /// Swaps in a raster for a new width, mode or resolution. The windows stay; the next
+        /// UpdateLayeredWindow moves and resizes them to the new strips.
+        public void Replace(RimRaster raster)
+        {
+            FreeBuffers();
+            Raster = raster;
+            Place();
+            Allocate();
+        }
+
+        void Place()
+        {
+            var raster = Raster;
+            float fx = PhysicalWidth / (float)raster.W, fy = PhysicalHeight / (float)raster.H;
             for (int s = 0; s < 4; s++)
             {
                 var (x, y, w, h) = raster.Strips[s];
@@ -221,11 +307,14 @@ sealed class OverlayRenderer : IDisposable
                 int bottom = top + (int)MathF.Round((y + h) * fy);
                 winW[s] = Math.Max(1, right - winLeft[s]);
                 winH[s] = Math.Max(1, bottom - winTop[s]);
-                hwnd[s] = Native.CreateWindowEx(
-                    Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE,
-                    ClassName, "BeatBorder", Native.WS_POPUP, winLeft[s], winTop[s], winW[s], winH[s],
-                    IntPtr.Zero, IntPtr.Zero, Native.GetModuleHandle(null), IntPtr.Zero);
-                if (hwnd[s] == IntPtr.Zero) throw new InvalidOperationException("CreateWindowEx failed: " + Marshal.GetLastWin32Error());
+            }
+        }
+
+        void Allocate()
+        {
+            for (int s = 0; s < 4; s++)
+            {
+                var (_, _, w, h) = Raster.Strips[s];
                 // The layered window always covers the display's physical strip; when the chosen
                 // Resolution renders at another size, the raster draws into a scratch bitmap and
                 // ScaleInto resamples it into this physical DIB before UpdateLayeredWindow.
@@ -281,11 +370,10 @@ sealed class OverlayRenderer : IDisposable
             foreach (var h in hwnd) Native.SetWindowDisplayAffinity(h, hidden ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
         }
 
-        public void Dispose()
+        void FreeBuffers()
         {
             for (int s = 0; s < 4; s++)
             {
-                if (hwnd[s] != IntPtr.Zero) Native.DestroyWindow(hwnd[s]);
                 if (memDC[s] != IntPtr.Zero)
                 {
                     Native.SelectObject(memDC[s], oldBitmap[s]);
@@ -293,7 +381,15 @@ sealed class OverlayRenderer : IDisposable
                     Native.DeleteDC(memDC[s]);
                 }
                 if (scratch[s] != IntPtr.Zero) Marshal.FreeHGlobal(scratch[s]);
+                memDC[s] = dib[s] = oldBitmap[s] = bits[s] = scratch[s] = IntPtr.Zero;
             }
+        }
+
+        public void Dispose()
+        {
+            for (int s = 0; s < 4; s++)
+                if (hwnd[s] != IntPtr.Zero) Native.DestroyWindow(hwnd[s]);
+            FreeBuffers();
         }
     }
 }

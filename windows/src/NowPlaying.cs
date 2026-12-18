@@ -9,9 +9,26 @@ using Windows.Media.Control;
 
 namespace BeatBorder;
 
-public sealed record TrackInfo(MusicApp App, string Title, string Artist, string Album, bool IsPlaying)
+/// A track as Windows' media controls describe it. `Position` is at `Stamp`; equality ignores the
+/// timeline so a progressing song isn't a change (the Mac compares id, name, art and play state).
+public sealed record TrackInfo(MusicApp App, string Title, string Artist, string Album, bool IsPlaying,
+                               double Position = 0, double Duration = 0, DateTimeOffset Stamp = default, bool HasTimeline = false)
 {
     public string Key => $"{App}|{Title}|{Artist}|{Album}";
+
+    /// Playback position extrapolated to `now` (TrackInfo.position(at:) on the Mac).
+    public double PositionAt(DateTimeOffset now)
+    {
+        if (!IsPlaying) return Position;
+        double p = Position + Math.Max((now - Stamp).TotalSeconds, 0);
+        return Duration > 0 ? Math.Min(p, Duration) : p;
+    }
+
+    public bool Equals(TrackInfo? other) =>
+        other is not null && App == other.App && Title == other.Title && Artist == other.Artist
+        && Album == other.Album && IsPlaying == other.IsPlaying;
+
+    public override int GetHashCode() => HashCode.Combine(App, Title, Artist, Album, IsPlaying);
 }
 
 /// Watches Spotify and Apple Music through Windows' media controls (the same source as the volume
@@ -50,9 +67,30 @@ sealed class NowPlayingMonitor : IDisposable
     /// A music app has a media session, playing or not.
     public MusicApp? SessionApp { get; private set; }
 
+    /// The app whose music drives the light (NowPlayingMonitor.activePlayer on the Mac).
+    public MusicApp ActivePlayer { get; private set; } = MusicApp.Spotify;
+    MusicApp? lastPlayed;
+
+    /// The active app is running.
+    public bool IsRunning => SessionApp == ActivePlayer || ActivePlayer.IsRunning();
+
+    /// The app to open when nothing is running: the chosen one, else whichever is installed.
+    public MusicApp? PreferredPlayer => Settings.Current.MusicSource switch
+    {
+        MusicSource.Spotify => MusicApp.Spotify.IsInstalled() ? MusicApp.Spotify : null,
+        MusicSource.AppleMusic => MusicApp.AppleMusic.IsInstalled() ? MusicApp.AppleMusic : null,
+        _ => lastPlayed == ActivePlayer && ActivePlayer.IsInstalled() ? ActivePlayer
+            : MusicApp.Spotify.IsInstalled() ? MusicApp.Spotify
+            : MusicApp.AppleMusic.IsInstalled() ? MusicApp.AppleMusic : null,
+    };
+
+    public void OpenPlayer() => PreferredPlayer?.Open();
+
+    /// Installed players, for the welcome window's wording.
+    public static string[] InstalledNames() =>
+        new[] { MusicApp.Spotify, MusicApp.AppleMusic }.Where(a => a.IsInstalled()).Select(a => a.Name()).ToArray();
+
     string? artworkKey;
-    double lastPosition = -1;
-    DateTimeOffset lastPositionStamp;
 
     public event Action? Changed;
     public event Action? Seeked;
@@ -137,19 +175,44 @@ sealed class NowPlayingMonitor : IDisposable
         GlobalSystemMediaTransportControlsSessionMediaProperties? props = null;
         if (pick != null && AppFor(pick.SourceAppUserModelId) is MusicApp app)
         {
+            app.NoteAppId(pick.SourceAppUserModelId);
             try { props = await pick.TryGetMediaPropertiesAsync(); } catch { }
             bool isPlaying = IsPlaying(pick);
+            double position = 0, duration = 0;
+            var stamp = DateTimeOffset.Now;
+            bool timeline = false;
+            try
+            {
+                var t = pick.GetTimelineProperties();
+                position = Math.Max((t.Position - t.StartTime).TotalSeconds, 0);
+                duration = Math.Max((t.EndTime - t.StartTime).TotalSeconds, 0);
+                // Only a properly stamped timeline can tell a seek from the clock running on.
+                if (t.LastUpdatedTime.Year > 2000 && t.LastUpdatedTime <= stamp.AddSeconds(1) && duration > 0)
+                {
+                    stamp = t.LastUpdatedTime;
+                    timeline = true;
+                }
+            }
+            catch { }
             if (props != null && !string.IsNullOrEmpty(props.Title))
-                track = new TrackInfo(app, props.Title ?? "", props.Artist ?? "", props.AlbumTitle ?? "", isPlaying);
+                track = new TrackInfo(app, props.Title ?? "", props.Artist ?? "", props.AlbumTitle ?? "", isPlaying,
+                                      position, duration, stamp, timeline);
         }
         var sessionApp = pick != null ? AppFor(pick.SourceAppUserModelId) : null;
 
+        // Like the Mac: a new cover replaces the palette once it's analysed; until then (or if the
+        // track has no cover) the previous palette stays. Only "nothing playing" clears it.
         Bitmap? loadedArt = null;
         List<Palette.Region>? loadedTrueMatch = null, loadedVibrant = null, loadedTrueNeutrals = null;
         bool clearArtwork = false;
         if (artworkKey != track?.Key)
         {
-            if (track != null && props?.Thumbnail != null)
+            if (track == null)
+            {
+                artworkKey = null;
+                clearArtwork = true;
+            }
+            else if (props?.Thumbnail != null)
             {
                 var art = await LoadArtwork(props);
                 if (art != null)
@@ -161,13 +224,9 @@ sealed class NowPlayingMonitor : IDisposable
                     loadedVibrant = vib;
                     loadedTrueNeutrals = tn;
                 }
-                else clearArtwork = true;   // keep the old key so a transient failure retries
+                // else: keep the old key and palette; the next refresh retries.
             }
-            else
-            {
-                artworkKey = track?.Key;
-                clearArtwork = true;
-            }
+            else artworkKey = track.Key;
         }
 
         Post(() =>
@@ -182,9 +241,8 @@ sealed class NowPlayingMonitor : IDisposable
                 AlbumTrueNeutrals = loadedTrueNeutrals!;
                 changed = true;
             }
-            else if (clearArtwork)
+            else if (clearArtwork && (Artwork != null || AlbumTrueMatch.Count > 0))
             {
-                // A new track without a cover must not inherit the previous track's palette.
                 Artwork?.Dispose();
                 Artwork = null;
                 AlbumTrueMatch = new();
@@ -192,11 +250,40 @@ sealed class NowPlayingMonitor : IDisposable
                 AlbumTrueNeutrals = new();
                 changed = true;
             }
-            if (track != Track || sessionApp != SessionApp) changed = true;
+            var old = Track;
+            // A jump in position the clock can't explain is a seek; resuming is a jump too.
+            if (old != null && track != null && old.Key == track.Key && track.IsPlaying)
+            {
+                var now = DateTimeOffset.Now;
+                bool jumped = old.HasTimeline && track.HasTimeline && Math.Abs(track.PositionAt(now) - old.PositionAt(now)) > 1.0;
+                if (!old.IsPlaying || jumped) Seeked?.Invoke();
+            }
+            if (track != old || sessionApp != SessionApp) changed = true;
             Track = track;
             SessionApp = sessionApp;
+            if (track?.IsPlaying == true) lastPlayed = track.App;
+            var active = ChooseActive();
+            if (active != ActivePlayer) { ActivePlayer = active; changed = true; }
             if (changed) Changed?.Invoke();
         });
+    }
+
+    /// The chosen app, or in Automatic the one playing, else the one played last, else whichever runs.
+    MusicApp ChooseActive()
+    {
+        switch (Settings.Current.MusicSource)
+        {
+            case MusicSource.Spotify: return MusicApp.Spotify;
+            case MusicSource.AppleMusic: return MusicApp.AppleMusic;
+        }
+        if (Track?.IsPlaying == true) return Track.App;
+        if (lastPlayed is MusicApp played) return played;
+        if (Track != null) return Track.App;
+        if (SessionApp is MusicApp sessionApp) return sessionApp;
+        if (MusicApp.Spotify.IsRunning()) return MusicApp.Spotify;
+        if (MusicApp.AppleMusic.IsRunning()) return MusicApp.AppleMusic;
+        if (!MusicApp.Spotify.IsInstalled() && MusicApp.AppleMusic.IsInstalled()) return MusicApp.AppleMusic;
+        return ActivePlayer;
     }
 
     void Resubscribe(List<GlobalSystemMediaTransportControlsSession> sessions)
@@ -220,33 +307,11 @@ sealed class NowPlayingMonitor : IDisposable
         }
     }
 
+    // Every change refreshes; RefreshOnce compares old and new and raises Seeked for a resume or a
+    // position jump of more than a second, like the Mac.
     void OnMedia(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) => Refresh();
-    void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e)
-    {
-        lastPosition = -1;   // resuming: the beat may land anywhere
-        Post(() => Seeked?.Invoke());
-        Refresh();
-    }
-
-    void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs e)
-    {
-        try
-        {
-            if (session == null || s.SourceAppUserModelId != session.SourceAppUserModelId) return;
-            var t = s.GetTimelineProperties();
-            double pos = t.Position.TotalSeconds;
-            var stamp = t.LastUpdatedTime;
-            bool playing = s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            if (lastPosition >= 0)
-            {
-                double expected = lastPosition + (playing ? (stamp - lastPositionStamp).TotalSeconds : 0);
-                if (Math.Abs(pos - expected) > 1.5) Post(() => Seeked?.Invoke());
-            }
-            lastPosition = pos;
-            lastPositionStamp = stamp;
-        }
-        catch { }
-    }
+    void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) => Refresh();
+    void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs e) => Refresh();
 
     static async Task<Bitmap?> LoadArtwork(GlobalSystemMediaTransportControlsSessionMediaProperties props)
     {
@@ -269,9 +334,10 @@ sealed class NowPlayingMonitor : IDisposable
 
     void Post(Action a) => ui.Post(_ => a(), null);
 
-    public void PlayPause() => _ = session?.TryTogglePlayPauseAsync();
-    public void Next() => _ = session?.TrySkipNextAsync();
-    public void Previous() => _ = session?.TrySkipPreviousAsync();
+    // With the player closed, a transport button opens it instead (the Mac's command()).
+    public void PlayPause() { if (session != null) _ = session.TryTogglePlayPauseAsync(); else OpenPlayer(); }
+    public void Next() { if (session != null) _ = session.TrySkipNextAsync(); else OpenPlayer(); }
+    public void Previous() { if (session != null) _ = session.TrySkipPreviousAsync(); else OpenPlayer(); }
 
     public void Dispose()
     {

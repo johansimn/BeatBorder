@@ -1,35 +1,41 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
-using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace BeatBorder;
 
-public sealed record UpdateInfo(string Version, string Tag, string Notes, string AssetName, string DownloadUrl, long Size);
+public sealed record ReleaseAsset(string Name, string Url, long Size);
 
-/// Checks GitHub releases for a newer Windows build, downloads it and prepares a small PowerShell
-/// helper that swaps the app folder after BeatBorder exits and launches the new version.
+public sealed record ReleaseInfo(string Tag, string Name, string Notes, string HtmlUrl, IReadOnlyList<ReleaseAsset> Assets);
+
+/// An updater failure with a message for people (the Mac's UpdaterError).
+public sealed class UpdateException : Exception
+{
+    public UpdateException(string message) : base(message) { }
+}
+
+/// The downloaded update, unpacked and ready for the helper script.
+public sealed record PreparedUpdate(string Script, string NewAppFolder, bool CanReplace);
+
+/// Checks GitHub's latest release (never prereleases or drafts) for a newer Windows build, downloads
+/// it, verifies its published SHA-256 and prepares a small PowerShell helper that swaps the app folder
+/// after BeatBorder exits and starts the new version. Mirrors Updater.swift; no UI in here.
 public static class Updater
 {
     const string Owner = "johansimn";
     const string Repo = "BeatBorder";
-    static readonly HttpClient http = CreateClient();
-
-    static HttpClient CreateClient()
-    {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("BeatBorder-Windows-Updater");
-        c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        return c;
-    }
+    public const string LatestUrl = "https://api.github.com/repos/" + Owner + "/" + Repo + "/releases/latest";
+    public const int NotesLimit = 3500;
+    static readonly HttpClient http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     static string LastCheckPath => Path.Combine(Settings.Folder, "update-check.txt");
 
@@ -43,20 +49,6 @@ public static class Updater
     }
 
     public static string CurrentVersionText => CurrentVersion.ToString(3);
-
-    static Version ParseVersion(string tag)
-    {
-        string s = (tag ?? "").Trim();
-        if (s.StartsWith("v", StringComparison.OrdinalIgnoreCase)) s = s.Substring(1);
-        int dash = s.IndexOf('-');
-        if (dash >= 0) s = s.Substring(0, dash);
-        var parts = s.Split('.');
-        int major = 0, minor = 0, build = 0;
-        if (parts.Length > 0) int.TryParse(parts[0], out major);
-        if (parts.Length > 1) int.TryParse(parts[1], out minor);
-        if (parts.Length > 2) int.TryParse(parts[2], out build);
-        return new Version(Math.Max(major, 0), Math.Max(minor, 0), Math.Max(build, 0));
-    }
 
     public static bool IsDueForAutoCheck()
     {
@@ -76,92 +68,208 @@ public static class Updater
         catch { }
     }
 
-    /// Returns the newest non-draft GitHub release that has a newer Windows zip asset, or null.
-    /// Network errors propagate so manual checks can explain them; auto-checks catch and log.
-    public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct = default)
+    // MARK: Pure helpers (tested)
+
+    public static string DisplayVersion(string tag)
     {
-        string url = $"https://api.github.com/repos/{Owner}/{Repo}/releases?per_page=30";
-        using var resp = await http.GetAsync(url, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
-
-        var current = CurrentVersion;
-        bool arm = RuntimeInformation.OSArchitecture == Architecture.Arm64;
-        UpdateInfo? best = null;
-        Version? bestVersion = null;
-        string bestPublished = "";
-        foreach (var rel in doc.RootElement.EnumerateArray())
-        {
-            if (rel.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) continue;
-            string tag = rel.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-            string notes = rel.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-            string published = rel.TryGetProperty("published_at", out var p) ? p.GetString() ?? "" : "";
-            var version = ParseVersion(tag);
-            if (version <= current) continue;
-
-            string? assetName = null, download = null;
-            long size = 0;
-            string? fallbackName = null, fallbackDownload = null;
-            long fallbackSize = 0;
-            if (rel.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var a in assets.EnumerateArray())
-                {
-                    string an = a.TryGetProperty("name", out var nn) ? nn.GetString() ?? "" : "";
-                    string lower = an.ToLowerInvariant();
-                    if (!lower.EndsWith(".zip", StringComparison.Ordinal) || !lower.Contains("windows")) continue;
-                    string au = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() ?? "" : "";
-                    if (au.Length == 0) continue;
-                    long asz = a.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long l) ? l : 0;
-                    if (fallbackName == null) { fallbackName = an; fallbackDownload = au; fallbackSize = asz; }
-                    bool assetArm = lower.Contains("arm");
-                    if (arm == assetArm) { assetName = an; download = au; size = asz; break; }
-                }
-            }
-            if (assetName == null && fallbackName != null)
-            {
-                assetName = fallbackName; download = fallbackDownload; size = fallbackSize;
-            }
-            if (assetName == null || download == null) continue;
-            if (bestVersion == null || version > bestVersion
-                || (version == bestVersion && string.CompareOrdinal(published, bestPublished) > 0))
-            {
-                bestVersion = version;
-                bestPublished = published;
-                best = new UpdateInfo(version.ToString(3), tag, notes, assetName, download, size);
-            }
-        }
-        MarkChecked();
-        return best;
+        var t = (tag ?? "").Trim();
+        return t.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? t.Substring(1) : t;
     }
 
-    /// Downloads and extracts the update, then writes an apply script and returns its path.
-    public static async Task<string> DownloadAndPrepareAsync(UpdateInfo info, CancellationToken ct = default)
+    static int[] Components(string version)
+    {
+        var core = DisplayVersion(version).Split('-')[0];
+        return core.Split('.').Select(p => int.TryParse(p, out int n) ? n : 0).ToArray();
+    }
+
+    /// True when `remote` is a newer version than `local` (Updater.isNewer on the Mac).
+    public static bool IsNewer(string remote, string local)
+    {
+        var r = Components(remote);
+        var l = Components(local);
+        for (int i = 0; i < Math.Max(r.Length, l.Length); i++)
+        {
+            int a = i < r.Length ? r[i] : 0, b = i < l.Length ? l[i] : 0;
+            if (a != b) return a > b;
+        }
+        return false;
+    }
+
+    /// The Mac's messages for GitHub's answers; null for 200.
+    public static string? ErrorForStatus(int code) => code switch
+    {
+        200 => null,
+        404 => "No BeatBorder release was found on GitHub.",
+        403 or 429 => "GitHub's request limit was reached. Try again later.",
+        _ => $"GitHub returned HTTP {code}.",
+    };
+
+    public static ReleaseInfo ParseRelease(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        string tag = root.GetProperty("tag_name").GetString() ?? throw new InvalidDataException("tag_name");
+        string html = root.GetProperty("html_url").GetString() ?? throw new InvalidDataException("html_url");
+        string name = root.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "";
+        string body = root.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString() ?? "" : "";
+        var assets = new List<ReleaseAsset>();
+        foreach (var a in root.GetProperty("assets").EnumerateArray())
+        {
+            string an = a.GetProperty("name").GetString() ?? "";
+            string url = a.GetProperty("browser_download_url").GetString() ?? "";
+            long size = a.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long l) ? l : 0;
+            if (an.Length > 0 && url.Length > 0) assets.Add(new ReleaseAsset(an, url, size));
+        }
+        return new ReleaseInfo(tag, name, body, html, assets);
+    }
+
+    public static string PreferredAssetName(bool arm64) => arm64 ? "BeatBorder-Windows-ARM64.zip" : "BeatBorder-Windows-x64.zip";
+
+    /// The Windows zip for this PC: the exact release name first, then any Windows zip of the same
+    /// architecture. ARM64 PCs fall back to x64 (it runs emulated); x64 PCs never take an ARM64 build.
+    public static ReleaseAsset? PickAsset(ReleaseInfo release, bool arm64)
+    {
+        var exact = release.Assets.FirstOrDefault(a => string.Equals(a.Name, PreferredAssetName(arm64), StringComparison.OrdinalIgnoreCase));
+        if (exact != null) return exact;
+        var zips = release.Assets.Where(a =>
+        {
+            var n = a.Name.ToLowerInvariant();
+            return n.EndsWith(".zip", StringComparison.Ordinal) && n.Contains("windows");
+        }).ToList();
+        static bool IsArm(ReleaseAsset a) => a.Name.Contains("arm", StringComparison.OrdinalIgnoreCase);
+        if (arm64)
+            return zips.FirstOrDefault(IsArm)
+                ?? release.Assets.FirstOrDefault(a => string.Equals(a.Name, PreferredAssetName(false), StringComparison.OrdinalIgnoreCase))
+                ?? zips.FirstOrDefault(a => !IsArm(a));
+        return zips.FirstOrDefault(a => !IsArm(a));
+    }
+
+    /// `<asset>.sha256`, if the release publishes one.
+    public static ReleaseAsset? ChecksumAsset(ReleaseInfo release, ReleaseAsset asset) =>
+        release.Assets.FirstOrDefault(a => a.Name == asset.Name + ".sha256");
+
+    /// The first word of a .sha256 file, lowercased, if it is a 64-character hex digest.
+    public static string? ParseChecksum(string? text)
+    {
+        var first = (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToLowerInvariant();
+        if (first == null || first.Length != 64 || !first.All(Uri.IsHexDigit)) return null;
+        return first;
+    }
+
+    public static string Sha256Hex(Stream stream) => Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+
+    public static string Sha256Hex(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+
+    public static string ClipNotes(string? body)
+    {
+        var notes = (body ?? "").Trim();
+        return notes.Length > NotesLimit ? notes.Substring(0, NotesLimit) + "…" : notes;
+    }
+
+    /// The install prompt's text: "You have X." plus the release notes.
+    public static string PromptText(string local, string? body)
+    {
+        var clipped = ClipNotes(body);
+        return $"You have {local}." + (clipped.Length == 0 ? "" : "\n\n" + clipped);
+    }
+
+    // MARK: Network
+
+    static HttpRequestMessage Request(string url, bool api)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (api) req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        req.Headers.UserAgent.ParseAdd($"BeatBorder/{CurrentVersionText}");
+        return req;
+    }
+
+    static async Task<HttpResponseMessage> Send(HttpRequestMessage req, TimeSpan timeout, HttpCompletionOption option = HttpCompletionOption.ResponseContentRead)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        try { return await http.SendAsync(req, option, cts.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw new UpdateException("The request timed out."); }
+        catch (HttpRequestException e) { throw new UpdateException(e.Message); }
+    }
+
+    /// GET /releases/latest (20 s), with the Mac's error messages.
+    public static async Task<ReleaseInfo> FetchLatestAsync()
+    {
+        using var req = Request(LatestUrl, api: true);
+        using var resp = await Send(req, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+        if (ErrorForStatus((int)resp.StatusCode) is string error) throw new UpdateException(error);
+        string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        try { return ParseRelease(text); }
+        catch { throw new UpdateException("The release information from GitHub could not be read."); }
+    }
+
+    /// Downloads the zip (120 s), checks it against `<asset>.sha256` when published, unpacks it and
+    /// writes the helper script.
+    public static async Task<PreparedUpdate> DownloadAndPrepareAsync(ReleaseInfo release, ReleaseAsset asset)
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BeatBorder", "update");
-        string safeTag = string.Concat(info.Tag.Select(ch => char.IsLetterOrDigit(ch) || ch == '.' || ch == '-' || ch == '_' ? ch : '_'));
-        if (safeTag.Length == 0) safeTag = "update";
-        string work = Path.Combine(root, safeTag);
-        if (Directory.Exists(work)) Directory.Delete(work, true);
-        string payload = Path.Combine(work, "payload");
+        string work = Path.Combine(root, "BeatBorderUpdate-" + Guid.NewGuid().ToString("N"));
+        string payload = Path.Combine(work, "extracted");
         Directory.CreateDirectory(payload);
         string zipPath = Path.Combine(work, "update.zip");
-        using (var resp = await http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+
+        using (var req = Request(asset.Url, api: false))
+        using (var resp = await Send(req, TimeSpan.FromSeconds(120), HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
         {
-            resp.EnsureSuccessStatusCode();
-            using var fs = File.Create(zipPath);
-            await resp.Content.CopyToAsync(fs, ct).ConfigureAwait(false);
+            if ((int)resp.StatusCode != 200) throw new UpdateException("The update download failed.");
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            try
+            {
+                await using var fs = File.Create(zipPath);
+                await resp.Content.CopyToAsync(fs, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw new UpdateException("The request timed out."); }
+            catch (IOException e) { throw new UpdateException(e.Message); }
         }
-        ZipFile.ExtractToDirectory(zipPath, payload, true);
+
+        if (ChecksumAsset(release, asset) is ReleaseAsset checksum)
+        {
+            string? expected = null;
+            try
+            {
+                using var req = Request(checksum.Url, api: false);
+                using var resp = await Send(req, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+                if ((int)resp.StatusCode == 200) expected = ParseChecksum(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            }
+            catch (UpdateException) { }
+            if (expected == null) throw new UpdateException("The update checksum could not be read. Try again.");
+            string actual;
+            using (var fs = File.OpenRead(zipPath)) actual = Sha256Hex(fs);
+            if (actual != expected) throw new UpdateException("The downloaded update failed its checksum. Try again.");
+        }
+
+        try { ZipFile.ExtractToDirectory(zipPath, payload, true); }
+        catch (Exception e) { throw new UpdateException("Could not unpack the update. " + e.Message); }
         string? exe = Directory.EnumerateFiles(payload, "BeatBorder.exe", SearchOption.AllDirectories).FirstOrDefault();
-        if (exe == null) throw new InvalidDataException("The update zip did not contain BeatBorder.exe.");
+        if (exe == null) throw new UpdateException("The update archive does not contain BeatBorder.exe.");
         string sourceDir = Path.GetDirectoryName(exe) ?? payload;
         string destination = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string exeName = Path.GetFileName(Environment.ProcessPath ?? exe);
         string script = Path.Combine(work, "apply-update.ps1");
         File.WriteAllText(script, ApplyScript(work, sourceDir, destination, exeName));
-        return script;
+        return new PreparedUpdate(script, sourceDir, CanReplace(destination));
+    }
+
+    /// BeatBorder can swap its own folder (not, say, under Program Files without admin rights).
+    static bool CanReplace(string destination)
+    {
+        try
+        {
+            string? parent = Path.GetDirectoryName(destination);
+            if (parent == null) return false;
+            foreach (var dir in new[] { parent, destination })
+            {
+                string probe = Path.Combine(dir, ".beatborder-write-test-" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+            }
+            return true;
+        }
+        catch { return false; }
     }
 
     static string PsQuote(string s) => "'" + s.Replace("'", "''") + "'";
@@ -176,22 +284,28 @@ public static class Updater
             $"$source = {PsQuote(sourceDir)}",
             $"$dest = {PsQuote(destination)}",
             $"$exeName = {PsQuote(exeName)}",
-            $"Set-Location -LiteralPath {PsQuote(work)}",
+            $"$work = {PsQuote(work)}",
             "try { Wait-Process -Id $pidToWait -Timeout 40 -ErrorAction SilentlyContinue } catch { }",
             "Start-Sleep -Milliseconds 700",
             "$backup = $dest + '.old'",
             "if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }",
+            "$moved = $false",
+            "if (Test-Path -LiteralPath $dest) {",
+            "  try { Rename-Item -LiteralPath $dest -NewName (Split-Path $backup -Leaf) -ErrorAction Stop; $moved = $true } catch { }",
+            "}",
             "try {",
-            "  $moved = $false",
-            "  if (Test-Path -LiteralPath $dest) {",
-            "    try { Rename-Item -LiteralPath $dest -NewName (Split-Path $backup -Leaf) -ErrorAction Stop; $moved = $true } catch { }",
-            "  }",
             "  New-Item -ItemType Directory -Path $dest -Force | Out-Null",
             "  Copy-Item -Path (Join-Path $source '*') -Destination $dest -Recurse -Force",
             "  Start-Process -FilePath (Join-Path $dest $exeName)",
-            "  if ($moved -and (Test-Path -LiteralPath $backup)) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }",
+            "  if ($moved) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }",
+            "  Set-Location -LiteralPath $env:TEMP",
+            "  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
             "} catch {",
-            "  try { Start-Process -FilePath (Join-Path $source $exeName) } catch { }",
+            "  if ($moved) {",
+            "    try { if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue } } catch { }",
+            "    try { Rename-Item -LiteralPath $backup -NewName (Split-Path $dest -Leaf) -ErrorAction Stop } catch { }",
+            "  }",
+            "  try { Start-Process -FilePath (Join-Path $dest $exeName) } catch { }",
             "}",
         }) + "\n";
     }
@@ -205,63 +319,6 @@ public static class Updater
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
-        return Process.Start(psi) ?? throw new InvalidOperationException("Couldn't start the update helper.");
-    }
-}
-
-/// Shared UI flow for manual and automatic update checks. Call from the UI thread.
-public static class UpdaterUI
-{
-    static DialogResult Show(IWin32Window? owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon) =>
-        owner != null ? MessageBox.Show(owner, text, caption, buttons, icon) : MessageBox.Show(text, caption, buttons, icon);
-
-    static string Short(string text, int max = 700)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return "A new version of BeatBorder is ready.";
-        text = text.Trim();
-        return text.Length <= max ? text : text.Substring(0, max).TrimEnd() + "…";
-    }
-
-    /// Checks for an update. In automatic mode it shows nothing on "up to date" or network errors,
-    /// and reports a found update through `notify`. In manual mode it prompts and can install.
-    public static async Task CheckAsync(IWin32Window? owner, bool automatic, Action quit, Action<string>? notify)
-    {
-        if (automatic && !Updater.IsDueForAutoCheck()) return;
-        try
-        {
-            var info = await Updater.CheckAsync();
-            if (info == null)
-            {
-                if (!automatic)
-                    Show(owner, $"BeatBorder {Updater.CurrentVersionText} is up to date.", "BeatBorder Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (automatic)
-            {
-                notify?.Invoke($"BeatBorder {info.Version} is available. Open Settings to install it.");
-                return;
-            }
-            var answer = Show(owner,
-                $"BeatBorder {info.Version} is available.\n\n{Short(info.Notes)}\n\nInstall now? BeatBorder will close, replace its files, and reopen.",
-                "BeatBorder Updates", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-            if (answer != DialogResult.Yes) return;
-            Cursor? previous = Cursor.Current;
-            Cursor.Current = Cursors.WaitCursor;
-            string script;
-            try { script = await Updater.DownloadAndPrepareAsync(info); }
-            finally { Cursor.Current = previous; }
-            var confirm = Show(owner,
-                "The update is ready. BeatBorder will close now and reopen as the new version.",
-                "BeatBorder Updates", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
-            if (confirm != DialogResult.OK) return;
-            Updater.StartApplyScript(script);
-            quit();
-        }
-        catch (Exception e)
-        {
-            Log.Write("Update check failed: " + e);
-            if (!automatic)
-                Show(owner, "Couldn't check for updates.\n\n" + e.Message, "BeatBorder Updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
+        return Process.Start(psi) ?? throw new UpdateException("Could not start the installer.");
     }
 }

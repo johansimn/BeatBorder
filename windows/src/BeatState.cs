@@ -109,6 +109,12 @@ static class BeatState
         lock (gate) body(shared);
     }
 
+    /// When sound was last heard (listener time), without copying the whole snapshot.
+    public static double LastSoundTime
+    {
+        get { lock (gate) return shared.LastSoundTime; }
+    }
+
     public static void Read(BeatSnapshot into)
     {
         lock (gate) shared.CopyTo(into);
