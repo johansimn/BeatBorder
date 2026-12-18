@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/97ee0224-0629-402e-bc07-1ad86a2df703
 
 https://github.com/user-attachments/assets/a184440a-25c8-4a92-8d7d-81ef3ea11c6d
 
-**Constellation, close-up.** The top-right quarter of the screen at full resolution: album-coloured stars twinkle, flare and link up along the rim with the beat.
+**Constellation, close-up.** The top-right quarter of the screen, enlarged: album-coloured stars twinkle, flare and link up along the rim with the beat.
 
 https://github.com/user-attachments/assets/6977383d-66d0-4e9b-97af-07e5d23a74a6
 
