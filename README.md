@@ -1,32 +1,57 @@
 # BeatBorder
 
-[![BeatBorder Lumn ambient wash around a rendered macOS desktop scene in 4K](docs/media/4k/beatborder-hero-4k.jpg)](../../releases/download/v1.3/BeatBorder-Lumn-Real-4K60.mp4)
+A glow around the edges of your Mac's (or PC's) screen that moves with your music. It listens to the sound your computer already plays — no microphone, no screen recording, nothing saved — and takes its colors from the album art of whatever's playing in Spotify or Apple Music.
 
-A glow around the edges of your Mac's (or PC's) screen. It reads the sound your computer already plays — no microphone, no screen recording, nothing saved — and takes its colors from the album art of whatever you're playing in Spotify or Apple Music. **Lumn** is the hero look: the wide, soft two-color ambient wash, album colors at 60% / 40%, fading smoothly inward from the bezel and swelling gently with each beat. In the neon modes, kicks flash it, the bass swells it, the highs make it shimmer, and the whole rim works as an equalizer (bass at the bottom, highs up around the notch). **Constellation** draws a field of twinkling stars and fine links in the rim, colored by the album and pulsing with the beat, with a shooting star running around the edge.
+[![macOS 26+](https://img.shields.io/badge/macOS-26%2B-111111?style=flat-square)](#download) [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-2563eb?style=flat-square)](#windows-preview) [![Linux](https://img.shields.io/badge/Linux-preview-16a34a?style=flat-square)](#linux-preview) [![Latest release](https://img.shields.io/github/v/release/johansimn/BeatBorder?style=flat-square&label=release)](../../releases/latest)
 
-> The desktop clips and stills below are rendered with BeatBorder's real Metal shader over a realistic rendered macOS desktop scene, so they need no screen-recording permission and contain no personal screen content. The app runs the same shader live over your own desktop.
+https://github.com/user-attachments/assets/ac987573-404b-455d-a367-b0a095ea30e4
 
-## 4K Video Demos
+> **Every picture and clip on this page is a real screen recording of BeatBorder running on a MacBook Pro**, recorded at the display's full 3600 × 2338 and 60 fps with music playing in Spotify (the clips are scaled down to fit GitHub's 10 MB limit for videos). Nothing is rendered or mocked up. To keep the desktop clean, the recordings include only BeatBorder's light and the wallpaper; other windows, desktop icons and the Dock were left out. The notch at the top is the real one: BeatBorder lights around it.
 
-The clips and desktop stills below are silent and 3840 × 2160. Click a poster or download link to open the 4K clip. The diagrams further down are drawn illustrations.
+**[Download for Mac](../../releases/latest)** · [See it](#see-it) · [Windows](#windows-preview) · [Linux](#linux-preview) · [Using it](#using-it) · [How it works](#how-it-works) · [Build](#build-from-source)
 
-### Lumn — 4K 60 fps (9 s)
+## See it
 
-The hero demo. Lumn's wide 60/40 OKLab album-color wash fades inward from the bezel and swells with each beat around a realistic rendered macOS desktop scene.
+All six animation modes plus Equalizer Edges, one after another (34 s, silent):
 
-[Download the 4K 60 fps MP4](../../releases/download/v1.3/BeatBorder-Lumn-Real-4K60.mp4)
+https://github.com/user-attachments/assets/49638965-370d-49cc-86ac-cf194e573b65
 
-[![BeatBorder Lumn ambient wash in 4K](docs/media/4k/beatborder-lumn-4k.jpg)](../../releases/download/v1.3/BeatBorder-Lumn-Real-4K60.mp4)
+### Up close
 
-### More modes
+**Music Sync.** Kicks flash the rim, the bass swells it and the highs make it shimmer.
 
-**Constellation — 4K 120 fps (8 s).** Linked stars twinkle, flare and pulse around the rim while one shooting star circles the screen. ([Download the 4K 120 fps MP4](../../releases/download/v1.3/BeatBorder-Constellation-4K120.mp4))
+https://github.com/user-attachments/assets/97ee0224-0629-402e-bc07-1ad86a2df703
 
-[![BeatBorder Constellation mode on a rendered desktop scene in 4K](docs/media/4k/beatborder-constellation-4k.png)](../../releases/download/v1.3/BeatBorder-Constellation-4K120.mp4)
+**Equalizer Edges.** Music Sync with the 24-band equalizer on: bass at the bottom, highs up around the notch.
 
-**Animation Modes & 24-Band Rim Equalizer — 4K 60 fps (13 s).** Music Sync, Flow, Calm and Equalizer Edges one after another. ([Download the 4K 60 fps MP4](../../releases/download/v1.3/BeatBorder-Modes-4K60.mp4))
+https://github.com/user-attachments/assets/a184440a-25c8-4a92-8d7d-81ef3ea11c6d
 
-[![BeatBorder animation modes and 24-band rim equalizer in 4K](docs/media/4k/beatborder-modes-4k.jpg)](../../releases/download/v1.3/BeatBorder-Modes-4K60.mp4)
+**Constellation, close-up.** The top-right quarter of the screen at full resolution: album-coloured stars twinkle, flare and link up along the rim with the beat.
+
+https://github.com/user-attachments/assets/6977383d-66d0-4e9b-97af-07e5d23a74a6
+
+### Every mode
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-music-sync.jpg" alt="Music Sync mode, recorded live" width="100%"><br><strong>Music Sync</strong><br><sub>Pulses with the beat of what's playing.</sub></td>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-lumn.jpg" alt="Lumn mode, recorded live" width="100%"><br><strong>Lumn</strong><br><sub>A wide, soft two-colour wash from the album art (60 / 40) that fades in from the bezel and swells with each beat.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-constellation.jpg" alt="Constellation mode, recorded live" width="100%"><br><strong>Constellation</strong><br><sub>Stars link and twinkle around the rim with the beat. It's subtle on purpose and leaves the middle of the screen clear.</sub></td>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-equalizer-edges.jpg" alt="Music Sync with Equalizer Edges, recorded live" width="100%"><br><strong>Equalizer Edges</strong><br><sub>An option for Music Sync: the whole rim becomes a 24-band equalizer.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-flow.jpg" alt="Flow mode, recorded live" width="100%"><br><strong>Flow</strong><br><sub>The album colours drift slowly around the screen.</sub></td>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-calm.jpg" alt="Calm mode, recorded live" width="100%"><br><strong>Calm</strong><br><sub>Slow, gentle breathing.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-still.jpg" alt="Still mode, recorded live" width="100%"><br><strong>Still</strong><br><sub>A steady glow.</sub></td>
+<td width="50%" valign="top"><img src="docs/media/real/beatborder-constellation-closeup.jpg" alt="Close-up of the top-right quarter in Constellation mode" width="100%"><br><strong>Constellation, close-up still</strong><br><sub>The top-right quarter of the Constellation frame above, at full resolution.</sub></td>
+</tr>
+</table>
+
+<sub>The colours change from blue to gold partway through because Spotify moved on to the next song, and BeatBorder followed its album art.</sub>
 
 ## Download
 
@@ -133,8 +158,6 @@ of a little after it. Beat Delay is only for fine-tuning.
 Beat Punch at 0 means no beat flashes at all. Reduce Flashing makes every change gentle; it is also
 on whenever Reduce Motion or Dim Flashing Lights is on in System Settings.
 
-![BeatBorder Equalizer Edges with the 24-band rim in 4K](docs/media/4k/beatborder-equalizer-4k.jpg)
-
 ## Themes and community looks
 
 Settings → **Theme** can export your current look as a `.beatborder.json` file and import one someone shared. Themes carry colors, animation mode, width, glow, quality, frame rate, resolution and beat feel; permissions and display settings stay on each Mac. The schema and a ready-to-edit example are in [`docs/THEMES.md`](docs/THEMES.md) and [`docs/themes/constellation-ice.beatborder.json`](docs/themes/constellation-ice.beatborder.json). To share a look, add your JSON file under `docs/themes/` and open a pull request.
@@ -142,8 +165,6 @@ Settings → **Theme** can export your current look as a `.beatborder.json` file
 A small, dismissible **Star BeatBorder on GitHub** link sits at the bottom of Settings. Click **Dismiss** and it stays hidden.
 
 ## How it works
-
-![BeatBorder audio-to-photons pipeline diagram in 4K](docs/media/4k/beatborder-how-it-works-4k.png)
 
 - **Audio**: a private Core Audio process tap on Spotify and Apple Music only (macOS 26), analysed in
   memory with an FFT. Capture runs only while one of them is actually playing. Kicks come from
@@ -179,9 +200,7 @@ A small, dismissible **Star BeatBorder on GitHub** link sits at the bottom of Se
 ### Perceptual OKLab Album Color Matching
 
 BeatBorder extracts wide-gamut Display P3 clusters in OKLab rather than forcing raw hue histograms into
-blown-out neons — keeping deep blues deep, golds warm, and multi-color covers cleanly balanced:
-
-![BeatBorder perceptual OKLab album color matching in 4K](docs/media/4k/beatborder-oklab-4k.png)
+blown-out neons, keeping deep blues deep, golds warm, and multi-color covers cleanly balanced.
 
 ## Build from source
 
@@ -203,8 +222,7 @@ Needs the Xcode Command Line Tools only.
 ./beatbench.sh check -mode constellation   # Constellation: look flag, beat swell, wake, flash limit
 ./tools/palettetest.sh              # True Match / Vibrant / True Whites & Blacks palette checks
 ./tools/shadercheck.sh             # compiles the Metal shader offline
-./tools/render4k.sh images /tmp/beat-4k   # 4K stills and diagrams
-./tools/render4k.sh video hero /tmp/BeatBorder-Lumn-Real-4K60.mp4 28 60   # realistic Lumn 4K 60 fps clip
+./tools/render4k.sh images /tmp/beat-4k   # offline 4K renders of the shader (not used on this page)
 ```
 
 `beatbench.sh` runs the app's real beat detector and light engine on synthetic songs and on the Apple
