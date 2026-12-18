@@ -139,9 +139,11 @@ sealed class LightEngine
 
     /// Lumn's two-colour gradient: primary holds 60% of the rim, secondary 40%, with short OKLab
     /// transitions and a smooth wrap. Matches LightEngine.lumnRing on macOS.
+    static readonly OKLab LumnFallback = OKLab.FromDisplayP3(new Vector3(0.5f, 0.4f, 1f));   // ≈ (0.626, 0.066, −0.220)
+
     static OKLab[] LumnRing(List<OKLab> labs)
     {
-        var primary = labs.Count > 0 ? labs[0] : new OKLab(0.66f, 0.04f, -0.18f);
+        var primary = labs.Count > 0 ? labs[0] : LumnFallback;
         var secondary = labs.Count > 1 ? labs[1] : primary;
         var ring = new OKLab[LutSize];
         for (int i = 0; i < LutSize; i++)

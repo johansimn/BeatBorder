@@ -28,6 +28,8 @@
     <Compile Include="../src/BeatState.cs" Link="src/BeatState.cs" />
     <Compile Include="../src/BeatDetector.cs" Link="src/BeatDetector.cs" />
     <Compile Include="../src/LightEngine.cs" Link="src/LightEngine.cs" />
+    <Compile Include="../src/UiModel.cs" Link="src/UiModel.cs" />
+    <Compile Include="../src/Updater.cs" Link="src/Updater.cs" />
   </ItemGroup>
 
 </Project>

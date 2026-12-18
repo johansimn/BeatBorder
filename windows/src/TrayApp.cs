@@ -1,33 +1,41 @@
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace BeatBorder;
 
 /// The tray icon and its menu, and the wiring between the music, the audio and the light. Clicking
-/// the icon turns the light on or off; right-clicking opens the menu, which is rebuilt each time.
+/// the icon turns the light on or off; right-clicking opens the menu (StatusMenu on the Mac), which
+/// is rebuilt each time it opens. Everything beyond the essentials lives in the Settings window.
 sealed class TrayApp : ApplicationContext
 {
     readonly Control ui = new();
     readonly NotifyIcon icon = new();
+    readonly MenuRenderer menuRenderer = new();
     readonly ContextMenuStrip menu = new();
+    readonly ToolTip menuTips = new();
     readonly LightEngine engine = new();
     readonly OverlayRenderer renderer;
     readonly AudioCapture audio = new();
     readonly NowPlayingMonitor player;
-    readonly Icon iconOn = MakeIcon(true), iconOff = MakeIcon(false);
     readonly RegisteredWaitHandle turnOnWait;
+    Icon? iconOn, iconOff;
     MiniPlayerForm? miniPlayer;
+    SettingsForm? settingsForm;
+    WelcomeForm? welcome;
     string? lastTrackKey;
+    DisplayScope? lastDisplays;
     bool quitting;
+    Font? glowTitleFont, glowValueFont;
+    float glowFontScale;
+
+    static Color MenuBack => ProfessionalColors.ToolStripDropDownBackground;
 
     public TrayApp(EventWaitHandle turnOn)
     {
@@ -39,27 +47,27 @@ sealed class TrayApp : ApplicationContext
         // Opening BeatBorder always means "light on".
         if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
 
-        icon.Text = "BeatBorder";
+        menu.Renderer = menuRenderer;
         icon.ContextMenuStrip = menu;
         icon.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) Toggle(); };
         menu.Opening += (_, e) => { Rebuild(); e.Cancel = false; };
+        MakeIcons();
         UpdateIcon();
         icon.Visible = true;
 
-        Settings.Changed += () => ui.BeginInvoke(SettingsChanged);
+        Settings.Changed += OnSettingsChanged;
         player.Changed += PlayerChanged;
         player.Seeked += () => audio.Detector.ResetPhase();
         BeatState.SoundDidStart += () =>
         {
-            engine.StayAwake(Clock.Now + 0.035 + Settings.Current.SyncOffset / 1000 + 0.5);
+            // Captured now, heard a little later: keep drawing until it arrives (the Mac's 3.5 s).
+            engine.StayAwake(Clock.Now + 3.5);
             renderer.Wake();
         };
-        SystemEvents.DisplaySettingsChanged += (_, _) => renderer.RequestLayout();
-        turnOnWait = ThreadPool.RegisterWaitForSingleObject(turnOn, (_, _) => ui.BeginInvoke(() =>
-        {
-            if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
-            icon.ShowBalloonTip(3000, "BeatBorder is running", "Click the tray icon to turn the light on or off. Right-click it for options.", ToolTipIcon.None);
-        }), null, -1, false);
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        turnOnWait = ThreadPool.RegisterWaitForSingleObject(turnOn, (_, _) => ui.BeginInvoke(Reopen), null, -1, false);
 
         SettingsChanged();
         renderer.Start();
@@ -67,21 +75,41 @@ sealed class TrayApp : ApplicationContext
 
         ui.BeginInvoke(new Action(() =>
         {
-            if (!Settings.Current.WelcomeShown)
-            {
-                Settings.Update(s => s.WelcomeShown = true);
-                using var welcome = new WelcomeForm();
-                welcome.ShowDialog();
-            }
+            if (!Settings.Current.WelcomeShown) ShowWelcome();
             SyncMiniPlayer();
-            _ = RunAutoUpdateCheckAsync();
         }));
+        // Automatic update check: 4 s after launch, at most once a day.
+        var updateTimer = new System.Windows.Forms.Timer { Interval = 4000 };
+        updateTimer.Tick += (_, _) =>
+        {
+            updateTimer.Stop();
+            updateTimer.Dispose();
+            if (!quitting) UpdaterUI.AutoCheckIfDue(Quit);
+        };
+        updateTimer.Start();
     }
 
     void Toggle() => Settings.Update(s => s.Enabled = !s.Enabled);
 
+    /// Opening BeatBorder again while it runs turns the light on and shows Settings (or the welcome
+    /// window if it's still open), like reopening the Mac app from Finder or Spotlight.
+    void Reopen()
+    {
+        if (quitting) return;
+        if (welcome is { IsDisposed: false }) { welcome.Activate(); return; }
+        if (!Settings.Current.Enabled) Settings.Update(s => s.Enabled = true);
+        ShowSettings();
+    }
+
+    void OnSettingsChanged()
+    {
+        if (ui.InvokeRequired) ui.BeginInvoke(SettingsChanged);
+        else SettingsChanged();
+    }
+
     void SettingsChanged()
     {
+        if (quitting) return;
         UpdateIcon();
         UpdatePalette();
         var s = Settings.Current;
@@ -93,23 +121,45 @@ sealed class TrayApp : ApplicationContext
         renderer.Wake();
         if (lastDisplays != s.Displays) { lastDisplays = s.Displays; renderer.RequestLayout(); }
     }
-    DisplayScope? lastDisplays;
 
+    void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        renderer.RequestLayout();
+        MakeIcons();
+        UpdateIcon();
+        miniPlayer?.KeepOnScreen();
+    }
+
+    void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        // Switching the taskbar between light and dark changes the tray icon's ink.
+        if (e.Category == UserPreferenceCategory.General) { MakeIcons(); UpdateIcon(); }
+    }
+
+    void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock) renderer.SetLocked(true);
+        else if (e.Reason == SessionSwitchReason.SessionUnlock) renderer.SetLocked(false);
+    }
+
+    /// Shown only while the light is on and the mini player is enabled; hiding closes it outright.
     void SyncMiniPlayer()
     {
-        bool want = Settings.Current.MiniPlayer;
-        if (want)
+        var s = Settings.Current;
+        if (s.MiniPlayer && s.Enabled)
         {
             if (miniPlayer == null || miniPlayer.IsDisposed)
             {
                 miniPlayer = new MiniPlayerForm(player);
-                miniPlayer.HiddenByUser += () => { if (Settings.Current.MiniPlayer) Settings.Update(s => s.MiniPlayer = false); };
+                miniPlayer.HiddenByUser += () => { if (Settings.Current.MiniPlayer) Settings.Update(x => x.MiniPlayer = false); };
             }
             if (!miniPlayer.Visible) miniPlayer.Show();
         }
-        else if (miniPlayer != null && !miniPlayer.IsDisposed && miniPlayer.Visible)
+        else if (miniPlayer != null)
         {
-            miniPlayer.Hide();
+            var old = miniPlayer;
+            miniPlayer = null;
+            if (!old.IsDisposed) old.ForceClose();
         }
     }
 
@@ -174,191 +224,278 @@ sealed class TrayApp : ApplicationContext
         }
     }
 
+    void MakeIcons()
+    {
+        int size = Math.Max(16, SystemInformation.SmallIconSize.Width);
+        bool dark = Ui.DarkTaskbar;
+        var oldOn = iconOn;
+        var oldOff = iconOff;
+        iconOn = Ui.TrayIcon(true, size, dark);
+        iconOff = Ui.TrayIcon(false, size, dark);
+        if (oldOn != null || oldOff != null)
+        {
+            icon.Icon = Settings.Current.Enabled ? iconOn : iconOff;
+            oldOn?.Dispose();
+            oldOff?.Dispose();
+        }
+    }
+
     void UpdateIcon()
     {
         bool on = Settings.Current.Enabled;
         icon.Icon = on ? iconOn : iconOff;
-        icon.Text = on ? "BeatBorder is on — click to turn off" : "BeatBorder is off — click to turn on";
+        icon.Text = UiText.TrayTooltip(on);
     }
 
     // MARK: Menu
 
     void Rebuild()
     {
-        menu.Items.Clear();
-        var s = Settings.Current;
-
+        DisposeItems(menu.Items);
+        float scale = menu.DeviceDpi / 96f;
         var t = player.Track;
-        if (t != null)
-        {
-            var now = new ToolStripMenuItem($"{t.Title}\n{t.Artist}") { Enabled = false };
-            if (player.Artwork != null) now.Image = Thumbnail(player.Artwork, 32);
-            menu.Items.Add(now);
-            menu.Items.Add(Item("⏮  Previous", () => player.Previous()));
-            menu.Items.Add(Item(t.IsPlaying ? "⏸  Pause" : "▶  Play", () => player.PlayPause()));
-            menu.Items.Add(Item("⏭  Next", () => player.Next()));
-        }
-        else
-        {
-            menu.Items.Add(new ToolStripMenuItem(player.SessionApp is MusicApp a
-                ? $"{a.Name()} isn't playing anything" : "Open Spotify or Apple Music to sync with music") { Enabled = false });
-        }
-        menu.Items.Add(new ToolStripSeparator());
+        var state = new TrayMenuState(Settings.Current, t?.Title, t?.Artist, t?.IsPlaying ?? false, player.IsRunning,
+                                      player.ActivePlayer.Name(), player.PreferredPlayer?.Name(), audio.Status);
+        menu.SuspendLayout();
+        foreach (var entry in TrayMenuModel.Build(state)) menu.Items.Add(Make(entry, scale));
+        menu.ResumeLayout();
+    }
 
-        menu.Items.Add(Check("Light On", s.Enabled, Toggle));
-        menu.Items.Add(Item("Settings…", OpenSettings));
-
-        var anim = Sub("Animation");
-        foreach (var m in Enum.GetValues<AnimationMode>())
-            anim.DropDownItems.Add(Check($"{m.Title()} — {m.Subtitle()}", s.Mode == m, () => Settings.Update(x => x.Mode = m)));
-        menu.Items.Add(anim);
-
-        var colors = Sub("Colors");
-        foreach (var style in Enum.GetValues<ColorStyle>())
-            colors.DropDownItems.Add(Check(style.Title(), s.ColorStyle == style, () => Settings.Update(x => x.ColorStyle = style)));
-        if (s.ColorSource == ColorSource.Album && s.ColorStyle == ColorStyle.TrueMatch)
+    static void DisposeItems(ToolStripItemCollection items)
+    {
+        var old = items.Cast<ToolStripItem>().ToList();
+        items.Clear();
+        foreach (var item in old)
         {
-            var accents = Check("Use Accent Colors on White Covers", s.WhiteCoverAccents,
-                                () => Settings.Update(x => x.WhiteCoverAccents = !x.WhiteCoverAccents));
-            accents.ToolTipText = "Uses the cover's accent colors across the rim when white covers most of the artwork.";
-            colors.DropDownItems.Add(accents);
+            if (item is ToolStripMenuItem mi && mi.HasDropDownItems) DisposeItems(mi.DropDownItems);
+            var image = item.Image;
+            item.Dispose();
+            image?.Dispose();
         }
-        colors.DropDownItems.Add(new ToolStripSeparator());
-        foreach (var c in Enum.GetValues<ColorSource>())
+    }
+
+    ToolStripItem Make(MenuEntry e, float scale)
+    {
+        switch (e.Kind)
         {
-            var swatch = c switch
+            case MenuEntryKind.Separator:
+                return new ToolStripSeparator();
+            case MenuEntryKind.NowPlaying:
             {
-                ColorSource.Album => (player.DisplayPalette(s.ColorStyle) is { Count: > 0 } display ? display.Select(r => r.Lab.Srgb).ToArray() : LightEngine.FallbackPalette),
-                ColorSource.Custom => new[] { Settings.CustomAColor, Settings.CustomBColor },
-                _ => c.Preset() ?? LightEngine.FallbackPalette,
-            };
-            var it = Check(c.Title(), s.ColorSource == c, () => Settings.Update(x => x.ColorSource = c));
-            it.Image = Swatch(swatch);
-            colors.DropDownItems.Add(it);
-            if (c == ColorSource.Album || c == ColorSource.Custom) colors.DropDownItems.Add(new ToolStripSeparator());
+                var item = new ToolStripMenuItem(e.Title + "\n" + e.Subtitle)
+                {
+                    Enabled = false,
+                    Tag = MenuTextStyle.NowPlaying,
+                    AccessibleName = $"Now playing: {e.Title} by {e.Subtitle}",
+                };
+                if (player.Artwork is Bitmap art)
+                {
+                    try
+                    {
+                        item.Image = Ui.RoundedImage(art, Ui.S(34, scale), 6 * scale);
+                        item.ImageScaling = ToolStripItemImageScaling.None;
+                    }
+                    catch { }
+                }
+                return item;
+            }
+            case MenuEntryKind.Controls:
+                return ControlsRow(e.Checked, scale);
+            case MenuEntryKind.Slider:
+                return GlowRow(scale);
+            case MenuEntryKind.Status:
+            {
+                var item = new ToolStripMenuItem(e.Title) { Enabled = false };
+                var kind = audio.Status.Kind;
+                if (kind == BeatStatusKind.Listening) item.Image = Glyphs.Render(Glyph.Waveform, Ui.S(16, scale), SystemColors.MenuText);
+                else if (kind == BeatStatusKind.Failed)
+                {
+                    using var warning = SystemIcons.Warning.ToBitmap();
+                    item.Image = new Bitmap(warning, Ui.S(16, scale), Ui.S(16, scale));
+                }
+                if (item.Image != null) item.ImageScaling = ToolStripItemImageScaling.None;
+                return item;
+            }
+            case MenuEntryKind.Submenu:
+            {
+                var sub = new ToolStripMenuItem(e.Title);
+                sub.DropDown.Renderer = menuRenderer;
+                if (e.Id == "colors" && sub.DropDown is ToolStripDropDownMenu dd) dd.ShowCheckMargin = true;
+                foreach (var child in e.Children ?? Array.Empty<MenuEntry>()) sub.DropDownItems.Add(Make(child, scale));
+                return sub;
+            }
+            default:
+            {
+                bool subtitled = e.Subtitle.Length > 0;
+                var item = new ToolStripMenuItem(subtitled ? e.Title + "\n" + e.Subtitle : e.Title)
+                {
+                    Checked = e.Checked,
+                    Enabled = e.Enabled,
+                    AccessibleName = e.Title,
+                };
+                if (subtitled)
+                {
+                    item.Tag = MenuTextStyle.Subtitle;
+                    item.AccessibleDescription = e.Subtitle;
+                }
+                if (e.Id.StartsWith("source:", StringComparison.Ordinal) && Enum.TryParse<ColorSource>(e.Id[7..], out var source))
+                {
+                    item.Image = Ui.Swatch(SwatchColors(source), scale);
+                    item.ImageScaling = ToolStripItemImageScaling.None;
+                }
+                string id = e.Id;
+                item.Click += (_, _) => Run(id);
+                return item;
+            }
         }
-        colors.DropDownItems.Add(Item("Pick Gradient Start Color…", () => PickColor(0)));
-        colors.DropDownItems.Add(Item("Pick Gradient End Color…", () => PickColor(1)));
-        menu.Items.Add(colors);
+    }
 
-        var glow = Sub("Glow");
-        foreach (var (name, v) in new[] { ("Soft", 0.45), ("Medium", 0.85), ("Bright", 1.15), ("Brightest", 1.5) })
-            glow.DropDownItems.Add(Check(name, Math.Abs(s.Intensity - v) < 0.01, () => Settings.Update(x => x.Intensity = v)));
-        menu.Items.Add(glow);
+    Vector3[] SwatchColors(ColorSource c) => c switch
+    {
+        ColorSource.Album => player.DisplayPalette(Settings.Current.ColorStyle) is { Count: > 0 } display
+            ? display.Select(r => r.Lab.Srgb).ToArray() : LightEngine.FallbackPalette,
+        ColorSource.Custom => new[] { Settings.CustomAColor, Settings.CustomBColor },
+        _ => c.Preset() ?? Array.Empty<Vector3>(),
+    };
 
-        var width = Sub("Width");
-        foreach (var (name, v) in new[] { ("Thin", 30.0), ("Medium", 60.0), ("Wide", 120.0), ("Very Wide", 240.0) })
-            width.DropDownItems.Add(Check(name, Math.Abs(s.Thickness - v) < 0.5, () => Settings.Update(x => x.Thickness = v)));
-        menu.Items.Add(width);
-
-        var punch = Sub("Beat Punch");
-        foreach (var (name, v) in new[] { ("Off (no flashes)", 0.0), ("Soft", 0.3), ("Medium", 0.6), ("Hard", 1.0) })
-            punch.DropDownItems.Add(Check(name, Math.Abs(s.Sensitivity - v) < 0.01, () => Settings.Update(x => x.Sensitivity = v)));
-        menu.Items.Add(punch);
-
-        var delay = Sub("Beat Delay");
-        foreach (var v in new[] { -50.0, 0, 50, 100, 150, 200, 250, 300 })
+    void Run(string id)
+    {
+        switch (id)
         {
-            string name = v == 0 ? "None" : (v > 0 ? "+" : "−") + $"{Math.Abs(v):0} ms";
-            if (v == 200) name += " (Bluetooth headphones)";
-            delay.DropDownItems.Add(Check(name, Math.Abs(s.SyncOffset - v) < 0.5, () => Settings.Update(x => x.SyncOffset = v)));
+            case "openPlayer": player.OpenPlayer(); return;
+            case "light": Toggle(); return;
+            case "pickStart": PickGradientColor(null, 0); return;
+            case "pickEnd": PickGradientColor(null, 1); return;
+            case "checkUpdates": _ = UpdaterUI.CheckAsync(null, manual: true, Quit); return;
+            case "settings": ShowSettings(); return;
+            case "quit": Quit(); return;
         }
-        delay.DropDownItems.Add(new ToolStripSeparator());
-        var earlier = Item("5 ms Earlier", () => Settings.Update(x => x.SyncOffset = Math.Clamp(x.SyncOffset - 5, -100, 300)));
-        earlier.Enabled = s.SyncOffset > -100;
-        delay.DropDownItems.Add(earlier);
-        var later = Item("5 ms Later", () => Settings.Update(x => x.SyncOffset = Math.Clamp(x.SyncOffset + 5, -100, 300)));
-        later.Enabled = s.SyncOffset < 300;
-        delay.DropDownItems.Add(later);
-        menu.Items.Add(delay);
-
-        var more = Sub("More");
-        var quality = Sub("Quality");
-        foreach (var q in Enum.GetValues<Quality>())
-            quality.DropDownItems.Add(Check(q.Title(), s.Quality == q, () => Settings.Update(x => x.Quality = q)));
-        more.DropDownItems.Add(quality);
-        var frameRate = Sub("Frame Rate");
-        foreach (var f in Enum.GetValues<FrameRateLimit>())
-            frameRate.DropDownItems.Add(Check(f.Title(), s.FrameRateLimit == f, () => Settings.Update(x => x.FrameRateLimit = f)));
-        more.DropDownItems.Add(frameRate);
-        var resolution = Sub("Resolution");
-        foreach (var r in Enum.GetValues<RenderResolution>())
-            resolution.DropDownItems.Add(Check(r.Title(), s.Resolution == r, () => Settings.Update(x => x.Resolution = r)));
-        more.DropDownItems.Add(resolution);
-        var source = Sub("Music Source");
-        foreach (var m in Enum.GetValues<MusicSource>())
-            source.DropDownItems.Add(Check(m.Title(), s.MusicSource == m, () => Settings.Update(x => x.MusicSource = m)));
-        more.DropDownItems.Add(source);
-        var displays = Sub("Displays");
-        displays.DropDownItems.Add(Check("All Displays", s.Displays == DisplayScope.All, () => Settings.Update(x => x.Displays = DisplayScope.All)));
-        displays.DropDownItems.Add(Check("Main Display Only", s.Displays == DisplayScope.Main, () => Settings.Update(x => x.Displays = DisplayScope.Main)));
-        more.DropDownItems.Add(displays);
-        bool neon = s.Mode != AnimationMode.Lumn && s.Mode != AnimationMode.Constellation;
-        var moving = Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights));
-        moving.Enabled = s.Mode != AnimationMode.Lumn;
-        more.DropDownItems.Add(moving);
-        var eqEdges = Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer));
-        eqEdges.Enabled = neon;
-        more.DropDownItems.Add(eqEdges);
-        more.DropDownItems.Add(Check("Reduce Flashing", s.ReduceFlashing, () => Settings.Update(x => x.ReduceFlashing = !x.ReduceFlashing)));
-        more.DropDownItems.Add(Check("Hide from Screenshots", s.HideFromCapture, () => Settings.Update(x => x.HideFromCapture = !x.HideFromCapture)));
-        more.DropDownItems.Add(new ToolStripSeparator());
-        more.DropDownItems.Add(Check("Mini Player", miniPlayer?.Visible == true, () => Settings.Update(x => x.MiniPlayer = !x.MiniPlayer)));
-        more.DropDownItems.Add(Check("Check for Updates Automatically", s.AutoCheckUpdates, () => Settings.Update(x => x.AutoCheckUpdates = !x.AutoCheckUpdates)));
-        var theme = Sub("Theme");
-        theme.DropDownItems.Add(Item("Export Theme…", () => ExportTheme(null)));
-        theme.DropDownItems.Add(Item("Import Theme…", () => ImportTheme(null)));
-        more.DropDownItems.Add(theme);
-        more.DropDownItems.Add(new ToolStripSeparator());
-        more.DropDownItems.Add(Check("Start with Windows", StartsWithWindows, ToggleStartWithWindows));
-        more.DropDownItems.Add(Item("Open Log Folder", () => Process.Start(new ProcessStartInfo(Settings.Folder) { UseShellExecute = true })));
-        menu.Items.Add(more);
-
-        menu.Items.Add(new ToolStripSeparator());
-        string status = !s.Mode.NeedsBeat() ? "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
-            : !s.Enabled ? "Beat Sync: off" : audio.Status;
-        menu.Items.Add(new ToolStripMenuItem(status) { Enabled = false });
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("Check for Updates…", () => { _ = CheckForUpdatesAsync(null); }));
-        menu.Items.Add(Item("Quit BeatBorder", Quit));
+        int colon = id.IndexOf(':');
+        if (colon < 0) return;
+        string kind = id[..colon], value = id[(colon + 1)..];
+        if (kind == "mode" && Enum.TryParse<AnimationMode>(value, out var mode)) Settings.Update(x => x.Mode = mode);
+        else if (kind == "style" && Enum.TryParse<ColorStyle>(value, out var style)) Settings.Update(x => x.ColorStyle = style);
+        else if (kind == "source" && Enum.TryParse<ColorSource>(value, out var source)) Settings.Update(x => x.ColorSource = source);
     }
 
-    static ToolStripMenuItem Item(string text, Action run)
+    /// The Mac's controls row: previous, play/pause and next as borderless symbol buttons, 38 × 30
+    /// each, 8 apart, centred in a 270 × 34 row.
+    ToolStripItem ControlsRow(bool playing, float scale)
     {
-        var it = new ToolStripMenuItem(text);
-        it.Click += (_, _) => run();
-        return it;
+        var panel = new Panel { Size = new Size(Ui.S(270, scale), Ui.S(34, scale)), BackColor = MenuBack, Margin = Padding.Empty };
+        var specs = new (Glyph Glyph, string Label, float Size, Action Run)[]
+        {
+            (Glyph.Previous, "Previous Track", 14, player.Previous),
+            (playing ? Glyph.Pause : Glyph.Play, playing ? "Pause" : "Play", 17, player.PlayPause),
+            (Glyph.Next, "Next Track", 14, player.Next),
+        };
+        int bw = Ui.S(38, scale), bh = Ui.S(30, scale), gap = Ui.S(8, scale);
+        int x = (panel.Width - (3 * bw + 2 * gap)) / 2, y = (panel.Height - bh) / 2;
+        foreach (var spec in specs)
+        {
+            var b = new GlyphButton(spec.Glyph, spec.Label)
+            {
+                Bounds = new Rectangle(x, y, bw, bh),
+                BackColor = MenuBack,
+                GlyphColor = SystemColors.MenuText,
+            };
+            b.SetGlyph(spec.Glyph, spec.Size, scale);
+            var run = spec.Run;
+            b.Click += (_, _) => run();
+            menuTips.SetToolTip(b, spec.Label);
+            panel.Controls.Add(b);
+            x += bw + gap;
+        }
+        return new ToolStripControlHost(panel)
+        {
+            AutoSize = false, Size = panel.Size, Margin = Padding.Empty, Padding = Padding.Empty,
+            AccessibleName = "Playback controls",
+        };
     }
 
-    static ToolStripMenuItem Check(string text, bool on, Action run)
-    {
-        var it = Item(text, run);
-        it.Checked = on;
-        return it;
-    }
-
-    static ToolStripMenuItem Sub(string text) => new(text);
-
-    void PickColor(int slot)
+    /// The Mac's inline Glow slider: label, value ("N %") and a continuous slider in a 270 × 44 row.
+    ToolStripItem GlowRow(float scale)
     {
         var s = Settings.Current;
-        var current = slot == 0 ? Settings.CustomAColor : Settings.CustomBColor;
-        using var dialog = new ColorDialog
+        if (glowTitleFont == null || glowValueFont == null || glowFontScale != scale)
         {
-            FullOpen = true,
-            Color = Color.FromArgb((int)(current.X * 255), (int)(current.Y * 255), (int)(current.Z * 255)),
+            glowTitleFont?.Dispose();
+            glowValueFont?.Dispose();
+            glowTitleFont = Ui.Semibold(11, scale);
+            glowValueFont = Ui.Font(10, scale);
+            glowFontScale = scale;
+        }
+        var panel = new Panel { Size = new Size(Ui.S(270, scale), Ui.S(44, scale)), BackColor = MenuBack, Margin = Padding.Empty };
+        var title = new Label
+        {
+            Text = "Glow", AutoSize = false, BackColor = MenuBack, ForeColor = SystemColors.GrayText,
+            Font = glowTitleFont, UseMnemonic = false,
+            Bounds = new Rectangle(Ui.S(20, scale), Ui.S(5, scale), Ui.S(120, scale), Ui.S(16, scale)),
         };
-        if (dialog.ShowDialog() != DialogResult.OK) return;
-        var c = dialog.Color;
-        string hex = ColorMath.ToHex(new Vector3(c.R / 255f, c.G / 255f, c.B / 255f));
+        var value = new Label
+        {
+            AutoSize = false, BackColor = MenuBack, ForeColor = SystemColors.GrayText, TextAlign = ContentAlignment.MiddleRight,
+            Font = glowValueFont, Text = UiText.GlowValue(s.Intensity),
+            Bounds = new Rectangle(panel.Width - Ui.S(18 + 80, scale), Ui.S(5, scale), Ui.S(80, scale), Ui.S(16, scale)),
+        };
+        var slider = new TrackBar
+        {
+            Minimum = 20, Maximum = 150, SmallChange = 1, LargeChange = 7, TickStyle = TickStyle.None, AutoSize = false,
+            BackColor = MenuBack, AccessibleName = "Glow", AccessibleDescription = value.Text,
+            Bounds = new Rectangle(Ui.S(18, scale), Ui.S(22, scale), panel.Width - Ui.S(18 + 16, scale), Ui.S(22, scale)),
+        };
+        slider.Value = Math.Clamp(UiText.Round(s.Intensity * 100), slider.Minimum, slider.Maximum);
+        slider.Scroll += (_, _) =>
+        {
+            double v = slider.Value / 100.0;
+            value.Text = UiText.GlowValue(v);
+            slider.AccessibleDescription = value.Text;
+            Settings.Update(x => x.Intensity = v);
+        };
+        panel.Controls.Add(title);
+        panel.Controls.Add(value);
+        panel.Controls.Add(slider);
+        return new ToolStripControlHost(panel)
+        {
+            AutoSize = false, Size = panel.Size, Margin = Padding.Empty, Padding = Padding.Empty, AccessibleName = "Glow",
+        };
+    }
+
+    /// Picks a gradient colour (the Mac switches to Custom Gradient as the colour panel opens).
+    public static void PickGradientColor(IWin32Window? owner, int slot)
+    {
+        if (Settings.Current.ColorSource != ColorSource.Custom) Settings.Update(x => x.ColorSource = ColorSource.Custom);
+        var current = slot == 0 ? Settings.CustomAColor : Settings.CustomBColor;
+        if (TitledColorDialog.Pick(owner, slot == 0 ? "Gradient Start Color" : "Gradient End Color", current) is not Vector3 c) return;
+        string hex = ColorMath.ToHex(c);
         Settings.Update(x =>
         {
-            x.ColorSource = ColorSource.Custom;
             if (slot == 0) x.CustomA = hex; else x.CustomB = hex;
         });
     }
 
+    void ShowSettings()
+    {
+        if (settingsForm == null || settingsForm.IsDisposed)
+        {
+            settingsForm = new SettingsForm(player, audio, Quit);
+            settingsForm.FormClosed += (_, _) => settingsForm = null;
+        }
+        settingsForm.ShowAndActivate();
+    }
+
+    void ShowWelcome()
+    {
+        welcome = new WelcomeForm(player, audio);
+        welcome.FormClosed += (_, _) => welcome = null;
+        welcome.Show();
+        welcome.Activate();
+    }
+
+    // MARK: Startup
+
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
     public static bool StartsWithWindows
     {
@@ -373,6 +510,29 @@ sealed class TrayApp : ApplicationContext
         }
     }
 
+    /// Launch at login's state, like SMAppService.status: on, off, turned off by the user in
+    /// Windows Settings (needs their approval there), or unavailable from a temporary folder.
+    public static StartupState StartupStatus
+    {
+        get
+        {
+            try
+            {
+                var path = Environment.ProcessPath ?? "";
+                if (path.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)) return StartupState.Unavailable;
+            }
+            catch { }
+            if (!StartsWithWindows) return StartupState.Off;
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(ApprovedKey);
+                if (key?.GetValue("BeatBorder") is byte[] b && b.Length > 0 && (b[0] & 1) == 1) return StartupState.NeedsApproval;
+            }
+            catch { }
+            return StartupState.On;
+        }
+    }
+
     public static void SetStartWithWindows(bool on)
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
@@ -383,81 +543,15 @@ sealed class TrayApp : ApplicationContext
         else key.DeleteValue("BeatBorder", false);
     }
 
-    static void ToggleStartWithWindows() => SetStartWithWindows(!StartsWithWindows);
-
-    static void ShowMessage(IWin32Window? owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
-    {
-        if (owner != null) MessageBox.Show(owner, text, caption, buttons, icon);
-        else MessageBox.Show(text, caption, buttons, icon);
-    }
-
-    void OpenSettings()
-    {
-        using var form = new SettingsForm(owner => CheckForUpdatesAsync(owner));
-        form.ShowDialog();
-    }
-
-    void ExportTheme(IWin32Window? owner)
-    {
-        using var dialog = new SaveFileDialog
-        {
-            Title = "Export BeatBorder Theme",
-            Filter = "BeatBorder Theme (*.beatborder.json)|*.beatborder.json|JSON (*.json)|*.json",
-            FileName = "My BeatBorder.beatborder.json",
-            AddExtension = true,
-            OverwritePrompt = true,
-        };
-        if (dialog.ShowDialog(owner) != DialogResult.OK) return;
-        try
-        {
-            ThemeIO.ExportFile(dialog.FileName, Settings.Current, "My BeatBorder");
-            ShowMessage(owner, "Theme saved to:\n" + dialog.FileName, "BeatBorder Themes", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception e)
-        {
-            ShowMessage(owner, "Couldn't export the theme.\n\n" + e.Message, "BeatBorder Themes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
-    void ImportTheme(IWin32Window? owner)
-    {
-        using var dialog = new OpenFileDialog
-        {
-            Title = "Import BeatBorder Theme",
-            Filter = "BeatBorder Theme (*.beatborder.json)|*.beatborder.json|JSON (*.json)|*.json",
-            Multiselect = false,
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(owner) != DialogResult.OK) return;
-        var result = ThemeIO.ImportFile(dialog.FileName);
-        ShowMessage(owner, result.Message, "BeatBorder Themes", MessageBoxButtons.OK, result.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-    }
-
-    Task RunAutoUpdateCheckAsync()
-    {
-        if (!Settings.Current.AutoCheckUpdates) return Task.CompletedTask;
-        return UpdaterUI.CheckAsync(null, true, Quit, msg =>
-        {
-            try { icon.ShowBalloonTip(7000, "BeatBorder update available", msg, ToolTipIcon.Info); }
-            catch { }
-        });
-    }
-
-    public Task CheckForUpdatesAsync(IWin32Window? owner) => CheckForUpdatesAsync(owner, false);
-
-    async Task CheckForUpdatesAsync(IWin32Window? owner, bool automatic)
-    {
-        await UpdaterUI.CheckAsync(owner, automatic, Quit, msg =>
-        {
-            try { icon.ShowBalloonTip(7000, "BeatBorder update available", msg, ToolTipIcon.Info); }
-            catch { }
-        });
-    }
-
     void Quit()
     {
         if (quitting) return;
         quitting = true;
+        Settings.Changed -= OnSettingsChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        try { miniPlayer?.ForceClose(); } catch { }
         try
         {
             foreach (Form f in Application.OpenForms.Cast<Form>().ToArray())
@@ -466,88 +560,11 @@ sealed class TrayApp : ApplicationContext
             }
         }
         catch { }
-        try { miniPlayer?.ForceClose(); } catch { }
         icon.Visible = false;
         renderer.Dispose();
         audio.Dispose();
         player.Dispose();
         turnOnWait.Unregister(null);
         ExitThread();
-    }
-
-    // MARK: Images
-
-    static Image Thumbnail(Bitmap art, int size)
-    {
-        var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(bmp);
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.DrawImage(art, 0, 0, size, size);
-        return bmp;
-    }
-
-    static Image? Swatch(Vector3[] colors)
-    {
-        if (colors.Length == 0) return null;
-        var bmp = new Bitmap(26, 12, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = RoundedRect(new RectangleF(0.5f, 0.5f, 25, 11), 5.5f);
-        static Color C(Vector3 v) => Color.FromArgb((int)(Math.Clamp(v.X, 0, 1) * 255), (int)(Math.Clamp(v.Y, 0, 1) * 255), (int)(Math.Clamp(v.Z, 0, 1) * 255));
-        using var brush = new LinearGradientBrush(new PointF(0, 0), new PointF(26, 0), C(colors[0]), C(colors[^1]));
-        if (colors.Length > 2)
-        {
-            brush.InterpolationColors = new ColorBlend
-            {
-                Colors = colors.Select(C).ToArray(),
-                Positions = Enumerable.Range(0, colors.Length).Select(i => (float)i / (colors.Length - 1)).ToArray(),
-            };
-        }
-        g.FillPath(brush, path);
-        using var pen = new Pen(Color.FromArgb(40, 0, 0, 0), 1);
-        g.DrawPath(pen, path);
-        return bmp;
-    }
-
-    static GraphicsPath RoundedRect(RectangleF r, float radius)
-    {
-        float d = radius * 2;
-        var p = new GraphicsPath();
-        p.AddArc(r.X, r.Y, d, d, 180, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        p.CloseFigure();
-        return p;
-    }
-
-    /// The tray icon: a screen outline that glows in BeatBorder's colours when the light is on.
-    static Icon MakeIcon(bool on)
-    {
-        const int size = 32;
-        using var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            using var path = RoundedRect(new RectangleF(4, 7, 24, 18), 4);
-            if (on)
-            {
-                using var glow = new Pen(Color.FromArgb(110, 0x7F, 0x5A, 0xF0), 6);
-                g.DrawPath(glow, path);
-                using var brush = new LinearGradientBrush(new PointF(0, 0), new PointF(size, size), Color.FromArgb(0x2C, 0xB1, 0xFF), Color.FromArgb(0xFF, 0x6A, 0xD5));
-                using var pen = new Pen(brush, 3);
-                g.DrawPath(pen, path);
-            }
-            else
-            {
-                using var pen = new Pen(Color.FromArgb(220, 150, 150, 150), 2.5f);
-                g.DrawPath(pen, path);
-            }
-        }
-        IntPtr h = bmp.GetHicon();
-        var icon = (Icon)Icon.FromHandle(h).Clone();
-        Native.DestroyIcon(h);
-        return icon;
     }
 }

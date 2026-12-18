@@ -1,7 +1,12 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 
 namespace BeatBorder;
@@ -27,6 +32,174 @@ static class MusicAppInfo
         var root = mine.FirstOrDefault(p => !pids.Contains(p.ParentPid));
         return root.Pid != 0 ? root.Pid : mine[0].Pid;
     }
+
+    const string SpotifyPackage = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0";
+    const string AppleMusicPackage = "AppleInc.AppleMusicWin_nzyj5cx40ttqa";
+    const string ITunesPackage = "AppleInc.iTunes_nzyj5cx40ttqa";
+    static readonly object cacheGate = new();
+    static double runningAt = -100, installedAt = -100;
+    static bool spotifyRunning, appleRunning, spotifyInstalled, appleInstalled;
+    static string? appleAumid;
+
+    /// The app has a process (checked at most every 2 s).
+    public static bool IsRunning(this MusicApp app)
+    {
+        lock (cacheGate)
+        {
+            if (Clock.Now - runningAt > 2)
+            {
+                runningAt = Clock.Now;
+                var exes = Native.Processes().Select(p => p.Exe.ToLowerInvariant()).ToHashSet();
+                spotifyRunning = MusicApp.Spotify.Executables().Any(exes.Contains);
+                appleRunning = MusicApp.AppleMusic.Executables().Any(exes.Contains);
+            }
+            return app == MusicApp.Spotify ? spotifyRunning : appleRunning;
+        }
+    }
+
+    /// The app is installed for this user: desktop or Microsoft Store Spotify, Apple Music or iTunes.
+    public static bool IsInstalled(this MusicApp app)
+    {
+        lock (cacheGate)
+        {
+            if (Clock.Now - installedAt > 30)
+            {
+                installedAt = Clock.Now;
+                try { spotifyInstalled = SpotifyInstalled(); } catch { spotifyInstalled = false; }
+                try { appleInstalled = AppleInstalled(); } catch { appleInstalled = false; }
+            }
+            return app == MusicApp.Spotify ? spotifyInstalled : appleInstalled;
+        }
+    }
+
+    static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    static string SpotifyExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Spotify", "Spotify.exe");
+
+    static string? ITunesExe()
+    {
+        foreach (var root in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
+            var path = Path.Combine(Environment.GetFolderPath(root), "iTunes", "iTunes.exe");
+            if (File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    static bool SpotifyInstalled()
+    {
+        if (File.Exists(SpotifyExe) || Directory.Exists(Path.Combine(Local, "Packages", SpotifyPackage))) return true;
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\spotify");
+        return key != null;
+    }
+
+    static bool AppleInstalled() =>
+        Directory.Exists(Path.Combine(Local, "Packages", AppleMusicPackage))
+        || Directory.Exists(Path.Combine(Local, "Packages", ITunesPackage))
+        || ITunesExe() != null;
+
+    /// Remembers the app id Windows' media controls report for Apple Music, to launch exactly it.
+    public static void NoteAppId(this MusicApp app, string? aumid)
+    {
+        if (app == MusicApp.AppleMusic && aumid != null && aumid.Contains('!')) lock (cacheGate) appleAumid = aumid;
+    }
+
+    /// Opens the app (the Mac's openPlayer): Spotify through its spotify: link, Apple Music or iTunes
+    /// through its Store app id or its program file.
+    public static bool Open(this MusicApp app)
+    {
+        try
+        {
+            if (app == MusicApp.Spotify)
+            {
+                try { Process.Start(new ProcessStartInfo("spotify:") { UseShellExecute = true }); return true; }
+                catch when (File.Exists(SpotifyExe)) { Process.Start(new ProcessStartInfo(SpotifyExe) { UseShellExecute = true }); return true; }
+            }
+            string? aumid;
+            lock (cacheGate) aumid = appleAumid;
+            if (aumid == null && Directory.Exists(Path.Combine(Local, "Packages", AppleMusicPackage))) aumid = AppleMusicPackage + "!App";
+            if (aumid == null && Directory.Exists(Path.Combine(Local, "Packages", ITunesPackage))) aumid = ITunesPackage + "!iTunes";
+            if (aumid != null)
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + aumid) { UseShellExecute = true });
+                return true;
+            }
+            if (ITunesExe() is string exe) { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true }); return true; }
+        }
+        catch (Exception e) { Log.Write($"Couldn't open {app.Name()}: {e.Message}"); }
+        return false;
+    }
+}
+
+/// Watches the default output device and measures its latency (WASAPI's shared-mode stream latency
+/// and device period, plus a Bluetooth allowance). The Mac reads the device's latency from Core Audio
+/// and follows it the same way. Create and use it on an MTA thread.
+[ComVisible(true)]
+sealed class OutputDevices : IMMNotificationClient, IDisposable
+{
+    readonly MMDeviceEnumerator enumerator = new();
+    readonly Action changed;
+
+    public OutputDevices(Action changed)
+    {
+        this.changed = changed;
+        enumerator.RegisterEndpointNotificationCallback(this);
+    }
+
+    public (double Seconds, bool Bluetooth, string Name) Measure()
+    {
+        using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        bool bluetooth = IsBluetooth(device);
+        long period = 0, stream = 0;
+        var client = device.AudioClient;
+        try
+        {
+            period = client.DefaultDevicePeriod;
+            try
+            {
+                client.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None, period > 0 ? period : 100000, 0, client.MixFormat, Guid.Empty);
+                stream = client.StreamLatency;
+            }
+            catch { }
+        }
+        finally { client.Dispose(); }
+        string name = "";
+        try { name = device.FriendlyName; } catch { }
+        return (OutputLatencyModel.Seconds(stream, period, bluetooth), bluetooth, name);
+    }
+
+    static bool IsBluetooth(MMDevice device)
+    {
+        string? enumeratorName = null, connected = null, name = null;
+        try
+        {
+            var key = new PropertyKey(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);   // PKEY_Device_EnumeratorName
+            if (device.Properties.Contains(key)) enumeratorName = device.Properties[key].Value as string;
+        }
+        catch { }
+        try
+        {
+            var topology = device.DeviceTopology;
+            for (uint i = 0; i < topology.ConnectorCount && connected == null; i++)
+            {
+                try { connected = topology.GetConnector(i).ConnectedToDeviceId; } catch { }
+            }
+        }
+        catch { }
+        try { name = device.FriendlyName; } catch { }
+        return OutputLatencyModel.LooksBluetooth(enumeratorName, connected, name);
+    }
+
+    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId) { if (flow == DataFlow.Render) changed(); }
+    public void OnDeviceStateChanged(string deviceId, DeviceState newState) => changed();
+    public void OnDeviceAdded(string pwstrDeviceId) { }
+    public void OnDeviceRemoved(string deviceId) => changed();
+    public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
+
+    public void Dispose()
+    {
+        try { enumerator.UnregisterEndpointNotificationCallback(this); } catch { }
+        enumerator.Dispose();
+    }
 }
 
 /// Listens to the music app only, through a WASAPI process-loopback capture of its process tree
@@ -48,7 +221,27 @@ sealed class AudioCapture : IDisposable
     volatile int wantedHop = 256;
     volatile bool restartRequested;
 
-    public volatile string Status = "Beat Sync: waiting for music";
+    volatile BeatStatusKind statusKind = BeatStatusKind.Waiting;
+    volatile string failure = "";
+    volatile bool systemWide;
+    OutputDevices? devices;
+    volatile bool latencyDirty = true;
+    double deviceLatency = OutputLatencyModel.Floor;
+    double userOffset;
+
+    /// Beat Sync status for the menu and Settings (MusicAudioTap.status on the Mac).
+    public BeatStatus Status
+    {
+        get
+        {
+            lock (gate) if (targetApp == null) return new BeatStatus(BeatStatusKind.Off);
+            var kind = statusKind;
+            return new BeatStatus(kind, kind == BeatStatusKind.Failed ? failure : "", kind == BeatStatusKind.Listening && systemWide);
+        }
+    }
+
+    /// The output device's latency, without the user's offset (for Settings → Beat).
+    public double DetectedLatency => Volatile.Read(ref deviceLatency);
 
     public AudioCapture()
     {
@@ -79,9 +272,33 @@ sealed class AudioCapture : IDisposable
         changed.Set();
     }
 
-    /// Output latency guess plus the user's offset: process loopback taps the stream before the
-    /// device buffer, so it's heard a little later.
-    public void SetSyncOffset(double milliseconds) => Detector.SetLatency(0.035 + milliseconds / 1000);
+    /// The output device's latency plus the user's offset: process loopback taps the stream before
+    /// the device buffer, so it's heard a little later.
+    public void SetSyncOffset(double milliseconds)
+    {
+        Volatile.Write(ref userOffset, milliseconds / 1000);
+        Detector.SetLatency(DetectedLatency + Volatile.Read(ref userOffset));
+    }
+
+    /// Re-measures the output latency after the default device changed. Audio thread only.
+    void RefreshLatency()
+    {
+        if (!latencyDirty) return;
+        latencyDirty = false;
+        try
+        {
+            devices ??= new OutputDevices(() => { latencyDirty = true; changed.Set(); });
+            var (seconds, bluetooth, name) = devices.Measure();
+            if (Math.Abs(seconds - DetectedLatency) > 0.0005 || name.Length > 0)
+                Log.Write($"Output latency {Math.Round(seconds * 1000)} ms on {name}{(bluetooth ? " (Bluetooth)" : "")}");
+            Volatile.Write(ref deviceLatency, seconds);
+            Detector.SetLatency(seconds + Volatile.Read(ref userOffset));
+        }
+        catch (Exception e) { Log.Write("Couldn't read the output latency: " + e.Message); }
+    }
+
+    /// Sound reached the listener recently (MusicAudioTap's "heard").
+    bool Heard() => Clock.Now - BeatState.LastSoundTime < 1.5 + DetectedLatency + Volatile.Read(ref userOffset);
 
     public void Dispose()
     {
@@ -105,13 +322,20 @@ sealed class AudioCapture : IDisposable
 
     void Run()
     {
+        try { RunLoop(); }
+        finally { try { devices?.Dispose(); } catch { } }
+    }
+
+    void RunLoop()
+    {
         bool processLoopbackWorks = Environment.OSVersion.Version.Build >= 19041;
         double systemFallbackUntil = 0;
         while (!disposed)
         {
+            RefreshLatency();
             if (!ShouldListen(out var app))
             {
-                Status = "Beat Sync: waiting for music";
+                statusKind = BeatStatusKind.Waiting;
                 changed.WaitOne(1000);
                 continue;
             }
@@ -141,7 +365,8 @@ sealed class AudioCapture : IDisposable
                     processLoopbackWorks = false;
                     Log.Write("Process loopback unavailable; listening to the system output instead");
                 }
-                Status = "Beat Sync: retrying…";
+                failure = e.Message;
+                statusKind = BeatStatusKind.Failed;
                 changed.WaitOne(2000);
             }
         }
@@ -274,7 +499,8 @@ sealed class AudioCapture : IDisposable
             hr = client.Start();
             if (hr < 0) throw new COMException("IAudioClient.Start", hr);
             Log.Write($"Listening to {app.Name()} (process {pid})");
-            Status = $"Beat Sync: listening to {app.Name()}";
+            systemWide = false;
+            statusKind = BeatStatusKind.Silent;
 
             var mono = new float[SampleRate / 10];
             double started = Clock.Now, lastSound = Clock.Now, lastCheck = Clock.Now;
@@ -308,6 +534,8 @@ sealed class AudioCapture : IDisposable
                     if (peak > 1e-4f) lastSound = now;
                     Detector.Process(mono.AsSpan(0, count), start);
                 }
+                RefreshLatency();
+                statusKind = Heard() ? BeatStatusKind.Listening : BeatStatusKind.Silent;
                 double t = Clock.Now;
                 if (t - lastCheck > 2)
                 {
@@ -363,8 +591,14 @@ sealed class AudioCapture : IDisposable
         };
         capture.StartRecording();
         Log.Write("Listening to the system output");
-        Status = $"Beat Sync: listening to {app.Name()} (all system sound)";
-        while (KeepGoing(app)) changed.WaitOne(250);
+        systemWide = true;
+        statusKind = BeatStatusKind.Silent;
+        while (KeepGoing(app))
+        {
+            changed.WaitOne(250);
+            RefreshLatency();
+            statusKind = Heard() ? BeatStatusKind.Listening : BeatStatusKind.Silent;
+        }
         capture.StopRecording();
     }
 }

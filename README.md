@@ -87,17 +87,18 @@ auto-updater. Grab **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon 
 [v1.3 release](../../releases/tag/v1.3), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
 
-It lives in the tray next to the clock: click the icon to turn the light on or off, right-click it for
-everything else (animation, colors, glow, width, beat punch, beat delay, quality, music source,
-displays, moving lights, equalizer edges, Reduce Flashing, hide from screenshots, start with Windows).
-It uses the same beat detector, light engine and album colors as the Mac app. The song and cover come
-from Windows' media controls, and the beat from a capture of Spotify's or Apple Music's own sound
-(nothing is recorded or saved). The current build includes Lumn, True Match / Vibrant / True Whites &
-Blacks, white-cover accents, True White and True Black presets, and ±5 ms beat timing controls.
-With Bluetooth headphones, set Beat Delay to +200 ms.
+It lives in the tray next to the clock: click the icon to turn the light on or off. Right-click it for
+the same menu as the Mac's menu bar icon (now playing with playback controls, Light On, Animation,
+Colors, an inline Glow slider, the Beat Sync status, Check for Updates…, Settings… and Quit);
+everything else is in Settings, laid out like the Mac's. It uses the same beat detector, light engine
+and album colors as the Mac app. The song and cover come from Windows' media controls, and the beat
+from a capture of Spotify's or Apple Music's own sound (nothing is recorded or saved). The current
+build includes Lumn, True Match / Vibrant / True Whites & Blacks, white-cover accents, True White and
+True Black presets, and ±5 ms beat timing controls. The output delay of your speakers or headphones
+is measured and compensated automatically, Bluetooth included.
 
 The Windows version is new and hasn't been tested on many PCs yet. HDR glow is macOS-only. If
-something's off, the log is under right-click → More → Open Log Folder.
+something's off, the log is under Settings → Updates → Open Log Folder.
 
 ## Linux (preview)
 

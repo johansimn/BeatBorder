@@ -14,6 +14,16 @@ public readonly struct OKLab : IEquatable<OKLab>
     /// From gamma-encoded sRGB (0...1).
     public static OKLab FromSrgb(Vector3 c) => FromLinearSrgb(new Vector3(Linear(c.X), Linear(c.Y), Linear(c.Z)));
 
+    /// From gamma-encoded Display P3 (the Mac's wide-gamut colour space; same transfer curve as sRGB).
+    public static OKLab FromDisplayP3(Vector3 p3)
+    {
+        float r = Linear(p3.X), g = Linear(p3.Y), b = Linear(p3.Z);
+        return FromLinearSrgb(new Vector3(
+            1.2249401f * r - 0.2249404f * g,
+            -0.0420569f * r + 1.0420571f * g,
+            -0.0196376f * r - 0.0786361f * g + 1.0982735f * b));
+    }
+
     /// From linear sRGB (unclamped).
     public static OKLab FromLinearSrgb(Vector3 c)
     {
@@ -149,6 +159,35 @@ static class ColorMath
         s = s.Trim().TrimStart('#');
         if (s.Length != 6 || !uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var v)) return null;
         return Hex(v);
+    }
+
+    /// A stored colour: `#RRGGBB`, or the Mac's wide-gamut `p3:r,g,b` (Display P3, 0...1), which is
+    /// mapped into sRGB by reducing chroma at the same lightness and hue. Returns gamma sRGB.
+    public static Vector3? ParseColor(string? s)
+    {
+        if (s == null) return null;
+        var t = s.Trim();
+        if (!t.StartsWith("p3:", StringComparison.OrdinalIgnoreCase)) return ParseHex(t);
+        var parts = t.Substring(3).Split(',');
+        if (parts.Length != 3) return null;
+        var v = new float[3];
+        for (int i = 0; i < 3; i++)
+        {
+            if (!double.TryParse(parts[i].Trim(), System.Globalization.NumberStyles.Float,
+                                 System.Globalization.CultureInfo.InvariantCulture, out double d) || !double.IsFinite(d))
+                return null;
+            v[i] = (float)d;
+        }
+        return OKLab.FromDisplayP3(new Vector3(v[0], v[1], v[2])).GamutMapped().Srgb;
+    }
+
+    /// The form a colour is stored in: `p3:` values stay as written (so a Mac theme round-trips),
+    /// hex is normalised to `#RRGGBB`. Null if it isn't a colour.
+    public static string? NormalizeColor(string? s)
+    {
+        if (ParseColor(s) is not Vector3 c) return null;
+        var t = s!.Trim();
+        return t.StartsWith("p3:", StringComparison.OrdinalIgnoreCase) ? "p3:" + t.Substring(3) : ToHex(c);
     }
 
     public static string ToHex(Vector3 c)
