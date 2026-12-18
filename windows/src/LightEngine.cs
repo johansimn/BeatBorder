@@ -429,6 +429,7 @@ sealed class LightEngine
             Quality = s.Quality.Level(),
             Lumn = lumn,
             Constellation = constellation,
+            ProportionalAlbumColor = balancesAlbumColors,
         };
         Array.Copy(eq, f.Eq, 24);
         // Photosensitivity: never more than three flashes a second (WCAG 2.3.1).

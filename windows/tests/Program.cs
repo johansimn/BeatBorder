@@ -42,8 +42,9 @@ static class Program
         return ((OKLab[])mi.Invoke(null, new object[] { labs })!).ToList();
     }
 
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "render") return ParityRender.Run(args[1], args[2]);
         var dataDir = Path.Combine(Path.GetTempPath(), "beatborder-win-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dataDir);
         Environment.SetEnvironmentVariable("BEATBORDER_DATA_DIR", dataDir);

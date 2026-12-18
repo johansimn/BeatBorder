@@ -23,6 +23,9 @@ sealed class LightFrame
     public int Quality;
     public bool Lumn;
     public bool Constellation;
+    /// Album palettes hold each colour's share of the rim, so the travelling lights keep the band's
+    /// colour instead of carrying palette colours of their own (Overlay.swift's proportionalAlbumColor).
+    public bool ProportionalAlbumColor;
 
     public LightFrame Clone()
     {
