@@ -83,7 +83,7 @@ class SettingsSync {
   static Future<SettingsSync> connect(BeatBorderPlatform platform, {required String role}) async {
     final values = await platform.settings();
     final store = PlatformKeyValueStore(platform, values);
-    final sync = SettingsSync._(platform, store, Settings(store), role);
+    final sync = SettingsSync._(platform, store, Settings(store, overrides: Settings.phoneDefaults), role);
     sync._sub = platform.settingsChanges.listen(sync._external);
     return sync;
   }

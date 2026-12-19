@@ -154,4 +154,28 @@ void main() {
     await sub.cancel();
     s.dispose();
   });
+
+  group('phone defaults', () {
+    test('phones default to a thinner rim; units, range and stored values stay the Mac\'s', () {
+      final mac = Settings(MemoryKeyValueStore());
+      expect(mac.thickness, 60.0);
+      final phone = Settings(MemoryKeyValueStore(), overrides: Settings.phoneDefaults);
+      expect(phone.thickness, Settings.phoneDefaultThickness);
+      expect(phone.render.thickness, Settings.phoneDefaultThickness);
+      // A saved or imported width wins over the phone default, unchanged.
+      final store = MemoryKeyValueStore()..write('thickness', 60.0);
+      expect(Settings(store, overrides: Settings.phoneDefaults).thickness, 60.0);
+      // Only the width differs from the Mac's registered defaults.
+      expect(Settings.phoneDefaults.keys, ['thickness']);
+    });
+
+    test('26 pt covers the Mac 60 pt share of the screen on typical phones', () {
+      double share(double w, double h, double band) => 1 - (w - 2 * band) * (h - 2 * band) / (w * h);
+      final macs = [[1470.0, 956.0], [1512.0, 982.0], [1710.0, 1112.0], [1728.0, 1117.0]];
+      final macShare = macs.map((m) => share(m[0], m[1], 60)).reduce((a, b) => a + b) / macs.length;
+      for (final p in [[393.0, 852.0], [402.0, 874.0], [412.0, 923.0]]) {
+        expect(share(p[0], p[1], Settings.phoneDefaultThickness), closeTo(macShare, 0.012));
+      }
+    });
+  });
 }

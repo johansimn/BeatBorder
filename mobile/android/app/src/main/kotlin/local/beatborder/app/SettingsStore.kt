@@ -35,7 +35,9 @@ object SettingsStore {
         "colorStyle" to "vibrant",
         "whiteCoverAccents" to false,
         "intensity" to 0.85,
-        "thickness" to 60.0,
+        // Phones default to a thinner rim (Settings.phoneDefaultThickness in lib/core/settings.dart
+        // explains the value); the units and range stay the Mac's.
+        "thickness" to 26.0,
         "sensitivity" to 0.6,
         "displays" to "all",
         "hdr" to false,

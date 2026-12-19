@@ -59,8 +59,9 @@ Both phones:
 - Show in Dock, Show on (displays) and HDR glow are shown but off, each with a one-line reason; 16-bit
   Display P3 colour is macOS-only (Flutter renders 8-bit sRGB), so Maximum quality means the best shader
   and fastest analysis.
-- Width is in points, as on the Mac. A phone screen is a third as wide as a laptop's, so the wider modes
-  (Constellation's star field, Lumn's wash) reach further across it; lower Width for a thinner rim.
+- Width is in points, with the Mac's 20 to 500 range, so saved widths and themes carry over unchanged.
+  The default is 26 pt instead of the Mac's 60 pt, so the rim covers the same share of a phone
+  screen as it does on a Mac (see `Settings.phoneDefaultThickness` and docs/PLATFORMS.md).
 - Mac controls are small (16 pt switches, 24 pt buttons); they keep their look but take touches in a
   44 pt area. Narrow screens wrap captions and shrink a long segmented title instead of cutting it.
 - Switches, radio buttons and default buttons use the accent colour (the Mac shows them grey in an

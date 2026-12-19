@@ -42,6 +42,7 @@ and setting of the Mac app and how each port matches it.
 | Constellation (stars, links, shooting star) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Lumn (60/40 two-colour wash, beat swell) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Flow, Calm, Still | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Width 20 … 500 pt (default 60 pt) | ✅ | ✅ | ✅ | ✅ same range and units; default 26 pt for the same share of a phone screen | ✅ same; default 26 pt |
 | Equalizer edges (24 bands, bass at the bottom) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Moving lights (comets; shooting star in Constellation) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Accent sparkle, drop burst, beat wave | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -88,9 +89,12 @@ and setting of the Mac app and how each port matches it.
 
 ## Phone notes
 
-- Width is in points, as on the Mac, and the default is the Mac's 60 pt. On a phone that is a much
-  larger share of the screen, so Constellation's star field and Lumn's wash reach further in than on
-  a Mac. Themes carry over unchanged; lower Width on the phone for a thinner rim.
+- Width uses the Mac's points and its 20 to 500 range, so saved widths and themes carry over
+  unchanged. Only the default differs: 26 pt on phones instead of 60 pt. 26 pt covers the same share
+  of a phone screen that 60 pt covers on a Mac: about 18% of the screen for the band itself,
+  averaged over 13" to 16" MacBooks, and 25.5 to 27 pt on typical iPhones and Pixels. The rendered
+  light agrees: Lumn lights 23.8% of an iPhone screen at 26 pt versus 23.0% of a 13" MacBook Air at
+  60 pt, and Constellation 32.7% versus 35.2%. Windows and Linux keep 60 pt.
 - Android's system caps a click-through overlay at 80% opacity. The shader's alpha gain brings the
   light back to the Mac's brightness wherever it isn't already fully opaque.
 
