@@ -21,7 +21,7 @@ for p in $PORTS; do
   case $p in
     windows) ${DOTNET:-dotnet} run --project windows/tests/BeatBorder.ParityTests.csproj -c Release -- render "$OUT/frames.json" "$OUT/windows" ;;
     linux) "$PY" tools/parity/linux_render.py "$OUT/frames.json" "$OUT/linux" ;;
-    flutter) (cd mobile && ${FLUTTER:-flutter} test test/parity_render_test.dart --dart-define=PARITY_FRAMES="$OUT/frames.json" --dart-define=PARITY_OUT="$OUT/flutter") ;;
+    flutter) (abs=${OUT:A}; cd mobile && ${FLUTTER:-flutter} test test/parity_render_test.dart --dart-define=PARITY_FRAMES="$abs/frames.json" --dart-define=PARITY_OUT="$abs/flutter") ;;
     *) echo "unknown port $p"; exit 2 ;;
   esac
 done
