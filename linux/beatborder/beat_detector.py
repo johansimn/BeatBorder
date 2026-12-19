@@ -52,7 +52,10 @@ class BeatDetector:
     def __init__(self, beat_state: Optional[BeatState] = None) -> None:
         self.beat_state = beat_state
         n = self.FFT_SIZE
-        self.window = [0.5 * (1.0 - math.cos(TWO_PI * i / n)) for i in range(n)]
+        # vDSP_hann_window(..., vDSP_HANN_NORM) is 0.8165 * (1 - cos), and vDSP_fft_zrip returns
+        # twice the DFT: the window carries both factors so magnitudes match the Mac's exactly
+        # (they matter against the detector's absolute floors while it warms up).
+        self.window = [2.0 * 0.8164966 * (1.0 - math.cos(TWO_PI * i / n)) for i in range(n)]
         self._np_window = _np.asarray(self.window, dtype=_np.float64) if _np is not None else None
         self.tw_cos = [math.cos(-TWO_PI * i / n) for i in range(n // 2)]
         self.tw_sin = [math.sin(-TWO_PI * i / n) for i in range(n // 2)]

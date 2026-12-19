@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
-from .color import RGB, encode_color, hex_rgb, parse_hex
+from .color import RGB, encode_color, hex_rgb, parse_color, parse_hex
 
 # ---------------------------------------------------------------------------
 # Enum-like string constants and their Mac/Windows display metadata
@@ -370,10 +370,9 @@ class SettingsData:
     resolution: str = RenderResolution.NATIVE
     reduceFlashing: bool = False
     musicSource: str = MusicSource.AUTOMATIC
-    welcomeShown: bool = False
-    onboardingDone: bool = False
-    launchAtLogin: bool = False
+    onboardingDone: bool = False       # the welcome window was completed (or skipped on upgrade)
     autoCheckUpdates: bool = True
+    hideStarPrompt: bool = False       # "Star BeatBorder on GitHub" was dismissed in Settings
 
     def copy(self) -> "SettingsData":
         return SettingsData(**asdict(self))
@@ -381,6 +380,11 @@ class SettingsData:
 
 # PascalCase keys from the Windows settings.json, for people moving a config across.
 _WINDOWS_KEYS = {name[0].upper() + name[1:]: name for name in (f.name for f in fields(SettingsData))}
+
+# Keys whose presence means BeatBorder ran here before (Settings.hasEarlierPreferences): someone
+# upgrading skips the welcome window, like on the Mac.
+EARLIER_PREFERENCE_KEYS = ("mode", "colorSource", "intensity", "thickness", "sensitivity",
+                           "quality", "enabled", "showInDock", "miniPlayer", "syncOffset")
 
 
 def _normalize_enum_values(values: Dict[str, object]) -> None:
@@ -447,6 +451,7 @@ class SettingsStore:
         self._path = Path(path) if path is not None and str(path) else default_config_path()
         self._lock = threading.RLock()
         self._listeners: List[Callable[[SettingsData], None]] = []
+        self.has_earlier_preferences = False
         self._current = self._load()
 
     @property
@@ -469,6 +474,7 @@ class SettingsStore:
                         name = key if key in known else _WINDOWS_KEYS.get(key)
                         if name in known:
                             values[name] = value
+                    self.has_earlier_preferences = any(k in values for k in EARLIER_PREFERENCE_KEYS)
                     _normalize_enum_values(values)
                     data = SettingsData(**{**asdict(SettingsData()), **values})
                     return clamp_settings(data)
@@ -528,10 +534,15 @@ class SettingsStore:
         self._listeners.append(listener)
 
     def custom_a_color(self) -> RGB:
-        return parse_hex(self.current.customA) or hex_rgb(0xFF3CAC)
+        return parse_color(self.current.customA) or SYSTEM_PINK
 
     def custom_b_color(self) -> RGB:
-        return parse_hex(self.current.customB) or hex_rgb(0x2B86C5)
+        return parse_color(self.current.customB) or SYSTEM_BLUE
+
+
+# NSColor.systemPink / .systemBlue (light appearance), the Mac's fallbacks for unreadable colours.
+SYSTEM_PINK = hex_rgb(0xFF2D55)
+SYSTEM_BLUE = hex_rgb(0x007AFF)
 
 
 # Process-wide store. Tests should construct SettingsStore(tmp_path) instead of touching it.

@@ -18,6 +18,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Stubs.cs" />
+    <Compile Include="ParityRender.cs" />
     <Compile Include="../src/ColorScience.cs" Link="src/ColorScience.cs" />
     <Compile Include="../src/Palette.cs" Link="src/Palette.cs" />
     <Compile Include="../src/LightFrame.cs" Link="src/LightFrame.cs" />
@@ -27,6 +28,8 @@
     <Compile Include="../src/BeatState.cs" Link="src/BeatState.cs" />
     <Compile Include="../src/BeatDetector.cs" Link="src/BeatDetector.cs" />
     <Compile Include="../src/LightEngine.cs" Link="src/LightEngine.cs" />
+    <Compile Include="../src/UiModel.cs" Link="src/UiModel.cs" />
+    <Compile Include="../src/Updater.cs" Link="src/Updater.cs" />
   </ItemGroup>
 
 </Project>

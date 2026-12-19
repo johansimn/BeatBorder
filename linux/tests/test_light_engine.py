@@ -225,6 +225,86 @@ class LightEngineTests(unittest.TestCase):
         finally:
             h.close()
 
+    def test_master_fades_in_from_zero_at_launch(self):
+        h = EngineHarness(enabled=True)
+        try:
+            self.assertEqual(h.engine.master, 0.0)
+            f = h.frame()
+            self.assertGreater(f.intensity, 0.0)
+            self.assertLess(f.intensity, 0.1 * h.store.current.intensity)
+            self.assertEqual(h.engine.wanted_frame_rate, 1000.0)     # fading keeps frames coming
+            for _ in range(240):
+                f = h.frame()
+            self.assertEqual(h.engine.master, 1.0)
+            self.assertAlmostEqual(f.intensity, h.store.current.intensity)
+        finally:
+            h.close()
+
+    def test_pattern_prediction_starts_at_tempo_confidence_0_2(self):
+        h = EngineHarness(mode=AnimationMode.MUSIC_SYNC)
+        try:
+            h.frame()
+            calls = []
+            h.engine._predict_pattern = lambda limit: calls.append(limit)
+
+            def tempo(confidence):
+                def apply(snap):
+                    snap.period = 0.5
+                    snap.tempo_confidence = confidence
+                    snap.last_sound_time = h.t + 1
+                h.state.update(apply)
+
+            tempo(0.3)
+            h.frame()
+            self.assertEqual(len(calls), 1)                  # Mac gate: > 0.2 (was 0.45 here)
+            tempo(0.15)
+            h.frame()
+            self.assertEqual(len(calls), 1)
+        finally:
+            h.close()
+
+    def test_settled_palette_is_not_rescanned(self):
+        h = EngineHarness()
+        try:
+            for _ in range(5):
+                h.frame()
+            h.engine.set_palette([hex_rgb(0x00FF00), hex_rgb(0xFF00FF)])
+            for _ in range(300):
+                h.frame()
+            self.assertFalse(h.engine._palette_moving)
+            self.assertEqual(h.engine.lut_now, h.engine.lut_target)
+            v = h.engine.lut_version
+            for _ in range(10):
+                h.frame()
+            self.assertEqual(h.engine.lut_version, v)
+            h.engine.set_palette([hex_rgb(0x0000FF)])
+            h.frame()
+            self.assertGreater(h.engine.lut_version, v)
+        finally:
+            h.close()
+
+    def test_lumn_fallback_primary_is_the_macs_p3_violet(self):
+        ring = LightEngine.lumn_ring([])
+        c = ring[0]
+        self.assertAlmostEqual(c.L, 0.62596, places=4)
+        self.assertAlmostEqual(c.A, 0.06580, places=4)
+        self.assertAlmostEqual(c.B, -0.22012, places=4)
+
+    def test_desktop_reduced_animation_is_gentle_and_still(self):
+        h = EngineHarness(mode=AnimationMode.MUSIC_SYNC, sensitivity=1.0)
+        h.engine._reduce_motion_fn = lambda: True
+        try:
+            h.frame()
+            travel = h.engine._travel
+            h.kick(at=h.t, strength=1.0)
+            f = h.frame()
+            self.assertLess(f.pulse, 0.5)                    # Reduce Flashing's gentle attack
+            for _ in range(30):
+                h.frame()
+            self.assertEqual(h.engine._travel, travel)       # nothing travels
+        finally:
+            h.close()
+
 
 if __name__ == "__main__":
     unittest.main()

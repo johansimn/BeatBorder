@@ -87,17 +87,18 @@ auto-updater. Grab **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon 
 [v1.3 release](../../releases/tag/v1.3), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
 
-It lives in the tray next to the clock: click the icon to turn the light on or off, right-click it for
-everything else (animation, colors, glow, width, beat punch, beat delay, quality, music source,
-displays, moving lights, equalizer edges, Reduce Flashing, hide from screenshots, start with Windows).
-It uses the same beat detector, light engine and album colors as the Mac app. The song and cover come
-from Windows' media controls, and the beat from a capture of Spotify's or Apple Music's own sound
-(nothing is recorded or saved). The current build includes Lumn, True Match / Vibrant / True Whites &
-Blacks, white-cover accents, True White and True Black presets, and ±5 ms beat timing controls.
-With Bluetooth headphones, set Beat Delay to +200 ms.
+It lives in the tray next to the clock: click the icon to turn the light on or off. Right-click it for
+the same menu as the Mac's menu bar icon (now playing with playback controls, Light On, Animation,
+Colors, an inline Glow slider, the Beat Sync status, Check for Updates…, Settings… and Quit);
+everything else is in Settings, laid out like the Mac's. It uses the same beat detector, light engine
+and album colors as the Mac app. The song and cover come from Windows' media controls, and the beat
+from a capture of Spotify's or Apple Music's own sound (nothing is recorded or saved). The current
+build includes Lumn, True Match / Vibrant / True Whites & Blacks, white-cover accents, True White and
+True Black presets, and ±5 ms beat timing controls. The output delay of your speakers or headphones
+is measured and compensated automatically, Bluetooth included.
 
 The Windows version is new and hasn't been tested on many PCs yet. HDR glow is macOS-only. If
-something's off, the log is under right-click → More → Open Log Folder.
+something's off, the log is under Settings → Updates → Open Log Folder.
 
 ## Linux (preview)
 
@@ -110,6 +111,22 @@ frame-rate and resolution presets, and the GitHub auto-updater.
 
 Native Wayland layer-shell, HDR glow, and live Linux audio/MPRIS/tray paths are not verified in this
 workspace. See the Linux README for requirements, limitations and test commands.
+
+## Android and iOS (preview)
+
+BeatBorder for phones lives in [`mobile/`](mobile/README.md), a Flutter app that runs the same beat
+detector, light engine, album colors and shader as the Mac app, with the same modes — Music Sync,
+Constellation, Lumn, Flow, Calm and Still — and the Mac's menu (as the home screen), Settings, Welcome
+and Mini Player, theme import/export, frame-rate and resolution presets and the GitHub update check.
+
+On **Android** the light glows around the screen over every app, wrapping the camera cut-out; it reads
+the song and cover from Spotify or Apple Music and listens to the player's own sound for the beat. On
+**iOS** the light shines inside BeatBorder only (iOS doesn't let apps draw over others), around the
+real screen edge and the Dynamic Island, with Apple Music's songs and the beat heard through the
+microphone if you allow it.
+
+Not on the phones: HDR glow, 16-bit Display P3, Show in Dock and multiple displays; on iOS also Spotify
+and launch at login. The phone versions are new and have only run on an emulator and a simulator so far.
 
 ## Using it
 
@@ -211,6 +228,12 @@ blown-out neons, keeping deep blues deep, golds warm, and multi-color covers cle
 Windows: `dotnet publish windows/BeatBorder.Windows.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`
 (.NET 8 SDK; it builds on a Mac too). Windows parity tests:
 `dotnet run --project windows/tests/BeatBorder.ParityTests.csproj -c Release`.
+
+Android and iOS: `cd mobile && flutter build apk --release` or `flutter build ios --release` (Flutter 3.50+);
+tests: `flutter test`. See [mobile/README.md](mobile/README.md).
+
+How every Mac feature, effect and setting carries over to Windows, Linux, Android and iOS, and how
+that is checked against the Mac: [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 
 Linux: `cd linux && ./install.sh` (or `./run.sh`); tests: `QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests` (63 tests, including the numpy raster parity check when numpy is installed).
 

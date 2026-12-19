@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Threading.Tasks;
 
 namespace BeatBorder;
@@ -25,15 +26,30 @@ sealed class RimRaster
 
     public readonly (int x, int y, int w, int h)[] Strips;
     readonly ushort[][] pIndex;
+    // The shader blends the rim position over (swelled reach x 0.6), so it moves with the beat.
+    // pIndex holds it at rest, pDelta the change at the largest swell, and pBlendT how far along
+    // that range this frame is, so corners follow the beat without re-laying out every frame.
+    readonly short[][] pDelta;
+    readonly float blendRest, blendMax;
+    float pBlendT;
     readonly ushort[][] rowIndex;
 
     readonly float[] colR, colG, colB, kTube, kNear, drive;
     readonly float[] tube, near, hazeBloom;
+    // The shader widens the near glow with the equalizer band (th * 0.16 * (1 + 0.25 * eq * eqAmount)),
+    // which depends on both the rim position and the depth. `near` holds NearLevels tables of that
+    // falloff, one per quantised band level, and nearOffset[p] picks the table for each rim pixel.
+    const int NearLevels = 33;
+    readonly int[] nearOffset;
+    // The palette ring as gamma sRGB, sampled with linear filtering like the shader's texture.
+    Vector3[] lutRgb = Array.Empty<Vector3>();
+    OKLab[]? lutRgbSource;
+    int lutRgbVersion = -1;
     int maxRow;
     readonly OKLab[] lightLabs = new OKLab[4];
 
     // Constellation sprites, rebuilt each Prepare and rasterised additively over the rim band.
-    struct StarSprite { public float X, Y, Radius, Weight, Anchor, R, G, B; }
+    struct StarSprite { public float X, Y, Radius, Weight, GlintWeight, Anchor, R, G, B; }
     struct LinkSprite { public float X1, Y1, X2, Y2, AlphaBase, R, G, B; }
     readonly List<StarSprite> stars = new();
     readonly List<LinkSprite> links = new();
@@ -45,6 +61,11 @@ sealed class RimRaster
     static readonly byte[] alphaCurve = new byte[CurveSize];
     static readonly float[] gainCurve = new float[CurveSize];
     static readonly byte[] lumnAlphaCurve = new byte[CurveSize];
+    // Unrounded alpha (0...255) for the dithered Battery Saver / Balanced output.
+    static readonly float[] alphaCurveF = new float[CurveSize];
+    static readonly float[] lumnAlphaCurveF = new float[CurveSize];
+    bool dither;
+    uint frameIndex;
     static readonly float[] lumnGainCurve = new float[CurveSize];
 
     static RimRaster()
@@ -52,11 +73,13 @@ sealed class RimRaster
         for (int i = 0; i < CurveSize; i++)
         {
             float g = i / CurveScale;
-            alphaCurve[i] = (byte)Math.Clamp(MathF.Round(0.96f * (1 - MathF.Exp(-g * 1.75f)) * 255), 0, 255);
+            alphaCurveF[i] = 0.96f * (1 - MathF.Exp(-g * 1.75f)) * 255;
+            alphaCurve[i] = (byte)Math.Clamp(MathF.Round(alphaCurveF[i]), 0, 255);
             gainCurve[i] = 0.95f * (1 - MathF.Exp(-g * 1.62f));
             // Lumn's own curves (Shader.swift): 0.98 alpha, 1.0 gain, clamped to alpha so the
             // premultiplied colour never exceeds it.
             float la = 0.98f * (1 - MathF.Exp(-g * 1.85f));
+            lumnAlphaCurveF[i] = la * 255;
             lumnAlphaCurve[i] = (byte)Math.Clamp(MathF.Round(la * 255), 0, 255);
             lumnGainCurve[i] = MathF.Min(1 - MathF.Exp(-g * 1.8f), la);
         }
@@ -79,7 +102,8 @@ sealed class RimRaster
         perimeter = 2 * (W + H);
         colR = new float[perimeter]; colG = new float[perimeter]; colB = new float[perimeter];
         kTube = new float[perimeter]; kNear = new float[perimeter]; drive = new float[perimeter];
-        tube = new float[Depth + 1]; near = new float[Depth + 1]; hazeBloom = new float[Depth + 1];
+        tube = new float[Depth + 1]; near = new float[NearLevels * (Depth + 1)]; hazeBloom = new float[Depth + 1];
+        nearOffset = new int[perimeter];
 
         Strips = new[]
         {
@@ -89,13 +113,18 @@ sealed class RimRaster
             (W - Depth, Depth, Depth, Math.Max(H - 2 * Depth, 1)),
         };
         float blend = Math.Max(thickness0 * 0.6f, 1);
+        float maxSwell = lumn ? 1.43f : 1.53f;
+        blendRest = blend;
+        blendMax = Math.Max(thickness0 * maxSwell * 0.6f, 1);
         pIndex = new ushort[4][];
+        pDelta = new short[4][];
         rowIndex = new ushort[4][];
         Parallel.For(0, 4, s =>
         {
             var (x, y, w, h) = Strips[s];
             var p = new ushort[w * h];
             var r = new ushort[w * h];
+            var dl = new short[w * h];
             for (int j = 0; j < h; j++)
             {
                 for (int i = 0; i < w; i++)
@@ -104,10 +133,16 @@ sealed class RimRaster
                     float d = Math.Min(Math.Min(py, H - py), Math.Min(px, W - px));
                     int k = j * w + i;
                     r[k] = (ushort)Math.Min((int)d, Depth);
-                    p[k] = (ushort)RimIndex(px, py, blend);
+                    int p0 = RimIndex(px, py, blendRest);
+                    int diff = RimIndex(px, py, blendMax) - p0;
+                    if (diff > perimeter / 2) diff -= perimeter;
+                    else if (diff < -perimeter / 2) diff += perimeter;
+                    p[k] = (ushort)p0;
+                    dl[k] = (short)Math.Clamp(diff, short.MinValue, short.MaxValue);
                 }
             }
             pIndex[s] = p;
+            pDelta[s] = dl;
             rowIndex[s] = r;
         });
     }
@@ -118,31 +153,21 @@ sealed class RimRaster
     {
         float distT = py, distR = W - px, distB = H - py, distL = px;
         float nearest = Math.Min(Math.Min(distT, distR), Math.Min(distB, distL));
-        bool corner = (px < Depth || px > W - Depth) && (py < Depth || py > H - Depth);
-        float s;
-        if (!corner)
+        // The shader's circular mean, everywhere: along the edges the far sides weigh nothing, but
+        // cutting it off at the corner squares left a visible seam in wide Lumn washes.
+        float P = perimeter;
+        Span<float> dist = stackalloc float[] { distT, distR, distB, distL };
+        Span<float> sv = stackalloc float[] { px, W + py, W + H + (W - px), 2 * W + H + (H - py) };
+        float sinSum = 0, cosSum = 0;
+        for (int i = 0; i < 4; i++)
         {
-            if (nearest == distT) s = px;
-            else if (nearest == distR) s = W + py;
-            else if (nearest == distB) s = W + H + (W - px);
-            else s = 2 * W + H + (H - py);
+            float w = MathF.Exp(-(dist[i] - nearest) / blend);
+            float ang = sv[i] / P * 2 * MathF.PI;
+            sinSum += w * MathF.Sin(ang); cosSum += w * MathF.Cos(ang);
         }
-        else
-        {
-            float P = perimeter;
-            Span<float> dist = stackalloc float[] { distT, distR, distB, distL };
-            Span<float> sv = stackalloc float[] { px, W + py, W + H + (W - px), 2 * W + H + (H - py) };
-            float sinSum = 0, cosSum = 0;
-            for (int i = 0; i < 4; i++)
-            {
-                float w = MathF.Exp(-(dist[i] - nearest) / blend);
-                float ang = sv[i] / P * 2 * MathF.PI;
-                sinSum += w * MathF.Sin(ang); cosSum += w * MathF.Cos(ang);
-            }
-            float a = MathF.Atan2(sinSum, cosSum) / (2 * MathF.PI);
-            a -= MathF.Floor(a);
-            s = a * P;
-        }
+        float a = MathF.Atan2(sinSum, cosSum) / (2 * MathF.PI);
+        a -= MathF.Floor(a);
+        float s = a * P;
         int idx = (int)s % perimeter;
         return idx < 0 ? idx + perimeter : idx;
     }
@@ -150,6 +175,14 @@ sealed class RimRaster
     /// Per-frame tables. Call once per frame before rendering the strips.
     public void Prepare(LightFrame f)
     {
+        float swell = f.Lumn ? 1 + 0.26f * f.Pulse + 0.05f * f.Level + 0.12f * f.Drop
+                             : 1 + 0.32f * f.Pulse + 0.07f * f.Level + 0.14f * f.Drop;
+        float blendNow = Math.Max(thickness0 * swell * 0.6f, 1);
+        // 8-bit output on Battery Saver and Balanced gets the shader's ±1 step triangular dither
+        // (Maximum renders 16-bit on the Mac and needs none).
+        dither = f.Quality < 2;
+        frameIndex = (frameIndex + 1) % 4096;
+        pBlendT = blendMax > blendRest ? Math.Clamp((blendNow - blendRest) / (blendMax - blendRest), 0f, 1f) : 0f;
         if (constellation) { PrepareConstellation(f); return; }
         PrepareRows(f);
         PreparePerimeter(f);
@@ -162,6 +195,22 @@ sealed class RimRaster
     }
 
     static float Frac(float x) => x - MathF.Floor(x);
+
+    /// The shader's dither: hash2(pixel + frame offsets), as a triangular value in -1...1 steps.
+    static float DitherNoise(int x, int y, uint frame)
+    {
+        unchecked
+        {
+            uint vx = (uint)x + frame * 7919u, vy = (uint)y + frame * 104729u;
+            vx = vx * 1664525u + 1013904223u;
+            vy = vy * 1664525u + 1013904223u;
+            vx += vy * 1664525u; vy += vx * 1664525u;
+            vx ^= vx >> 16; vy ^= vy >> 16;
+            vx += vy * 1664525u; vy += vx * 1664525u;
+            vx ^= vx >> 16; vy ^= vy >> 16;
+            return vx * (1f / 4294967295f) + vy * (1f / 4294967295f) - 1f;
+        }
+    }
 
     /// PCG 2D hash ported from Shader.swift's hash2.
     static (float x, float y) Hash2(int x, int y)
@@ -210,10 +259,11 @@ sealed class RimRaster
         float lineW = MathF.Max(1f, thickness0 * 0.009f);
         float beat = 1f + 0.55f * f.Pulse + 0.16f * f.Level + 0.20f * f.Drop;
         float clock = f.ClockValue;
-        float blend = MathF.Max(thickness0 * 0.6f, 1f);
+        RefreshLutRgb(f);
+        var ring = lutRgb;
+        float blend = MathF.Max(th * 0.6f, 1f);
         float limit = MathF.Min(cReach * 1.35f, Depth - 0.5f);
         int q = Math.Clamp(f.Quality, 0, 2);
-        var white = new OKLab(1, 0, 0);
         int maxCx = (int)MathF.Ceiling(W / cell) + 1;
         int maxCy = (int)MathF.Ceiling(H / cell) + 1;
         for (int cy = -1; cy <= maxCy; cy++)
@@ -233,13 +283,13 @@ sealed class RimRaster
                 tw = 0.42f + 0.58f * MathF.Max(tw, 0f);
                 float pos = RimPositionAt(sx, sy, blend);
                 float wave = 0.72f + 0.28f * MathF.Sin(pos * 12.5663706f - clock * 0.9f + h.y * 6.2831853f);
-                var col = LutAt(cLut, Frac((sx + sy * 0.63f) / (W + H) + f.Phase));
+                var col = RgbAt(ring, Frac((sx + sy * 0.63f) / (W + H) + f.Phase));
                 float anchor = Smooth(0.82f, 0.98f, h.x);
-                var hot = col.Lerp(white, 0.52f + 0.30f * anchor).Srgb;
+                var hot = Vector3.Lerp(col, Vector3.One, 0.52f + 0.30f * anchor);
                 float radius = (1f + 2.4f * h.y) * (0.82f + 0.34f * tw) * (1f + 0.38f * f.Pulse) * (1f + 1.6f * anchor);
                 stars.Add(new StarSprite
                 {
-                    X = sx, Y = sy, Radius = radius, Weight = fade * tw * beat * wave, Anchor = anchor,
+                    X = sx, Y = sy, Radius = radius, Weight = fade * tw * beat * wave, GlintWeight = fade * tw * beat, Anchor = anchor,
                     R = hot.X, G = hot.Y, B = hot.Z,
                 });
                 if (h.y > 0.80f) continue;
@@ -261,7 +311,7 @@ sealed class RimRaster
                     float len = MathF.Sqrt(dx * dx + dy * dy);
                     if (len > cell * 1.50f) continue;
                     float nearEnd = 1f - Smooth(cReach * 0.55f, cReach * 1.35f, nds);
-                    var linkCol = col.Lerp(white, 0.35f).Srgb;
+                    var linkCol = Vector3.Lerp(col, Vector3.One, 0.35f);
                     links.Add(new LinkSprite
                     {
                         X1 = sx, Y1 = sy, X2 = nx, Y2 = ny,
@@ -297,18 +347,78 @@ sealed class RimRaster
         }
         float th2 = Math.Max(thickness0 * (1 + 0.32f * f.Pulse + 0.07f * f.Level + 0.14f * f.Drop), 1);
         float tubeW = Math.Max(th2 * 0.055f, 1.5f);
+        int stride = Depth + 1;
+        float eqAmount = Math.Clamp(f.EqAmount, 0f, 1f);
         for (int k = 0; k <= Depth; k++)
         {
             float d = k + 0.5f;
-            if (d > th2 * 1.35f) { tube[k] = 0; near[k] = 0; hazeBloom[k] = 0; continue; }
+            if (d > th2 * 1.35f)
+            {
+                tube[k] = 0; hazeBloom[k] = 0;
+                for (int l = 0; l < NearLevels; l++) near[l * stride + k] = 0;
+                continue;
+            }
             maxRow = k + 1;
             float x = d / th2;
             tube[k] = MathF.Exp(-(d / tubeW) * (d / tubeW));
-            near[k] = MathF.Exp(-d / (th2 * 0.16f)) * (1 - ColorMath.Smoothstep(1.0f, 1.35f, x));
+            float nearCut = 1 - ColorMath.Smoothstep(1.0f, 1.35f, x);
+            for (int l = 0; l < NearLevels; l++)
+            {
+                float widen = 1 + 0.25f * eqAmount * l / (NearLevels - 1);
+                near[l * stride + k] = MathF.Exp(-d / (th2 * 0.16f * widen)) * nearCut;
+            }
             float haze = MathF.Exp(-d / (th2 * 0.42f)) * (1 - ColorMath.Smoothstep(0.9f, 1.3f, x));
             float bloom = q >= 1 ? MathF.Exp(-d / (th2 * 0.7f)) * (q == 2 ? 0.16f : 0.12f) * (1 - ColorMath.Smoothstep(0.85f, 1.3f, x)) : 0;
             hazeBloom[k] = haze * 0.30f + bloom;
         }
+    }
+
+    /// Converts the palette ring to gamma sRGB once per palette, for the shader's RGB texture filtering.
+    void RefreshLutRgb(LightFrame f)
+    {
+        if (ReferenceEquals(lutRgbSource, f.Lut) && lutRgbVersion == f.LutVersion && lutRgb.Length == f.Lut.Length) return;
+        var rgb = new Vector3[f.Lut.Length];
+        for (int i = 0; i < rgb.Length; i++) rgb[i] = f.Lut[i].Srgb;
+        lutRgb = rgb;
+        lutRgbSource = f.Lut;
+        lutRgbVersion = f.LutVersion;
+    }
+
+    /// The shader's paletteAt: a linearly filtered, wrapping 256-texel ring in gamma sRGB.
+    static Vector3 RgbAt(Vector3[] lut, float t)
+    {
+        int n = lut.Length;
+        float x = (t - MathF.Floor(t)) * n;
+        int i0 = (int)x;
+        if (i0 >= n) i0 = 0;
+        int i1 = (i0 + 1) % n;
+        return Vector3.Lerp(lut[i0], lut[i1], x - i0);
+    }
+
+    static Vector3 ShaderLinear(Vector3 c) => new(OKLab.Linear(c.X), OKLab.Linear(c.Y), OKLab.Linear(c.Z));
+
+    /// Shader.swift's oklab(): treats the colour as Display P3, as the comet blend does on the Mac.
+    static Vector3 P3Oklab(Vector3 p3)
+    {
+        var c = ShaderLinear(p3);
+        float l = MathF.Cbrt(MathF.Max(0.4813873939f * c.X + 0.4621125371f * c.Y + 0.0565000705f * c.Z, 0));
+        float m = MathF.Cbrt(MathF.Max(0.2288225632f * c.X + 0.6532215125f * c.Y + 0.1179559252f * c.Z, 0));
+        float s = MathF.Cbrt(MathF.Max(0.0839493105f * c.X + 0.2241824719f * c.Y + 0.6918682323f * c.Z, 0));
+        return new Vector3(0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
+                           1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
+                           0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s);
+    }
+
+    /// Shader.swift's fromOklab(), the inverse of P3Oklab, gamma encoded and clamped.
+    static Vector3 FromP3Oklab(Vector3 lab)
+    {
+        float l = lab.X + 0.3963377774f * lab.Y + 0.2158037573f * lab.Z;
+        float m = lab.X - 0.1055613458f * lab.Y - 0.0638541728f * lab.Z;
+        float s = lab.X - 0.0894841775f * lab.Y - 1.2914855480f * lab.Z;
+        l = l * l * l; m = m * m * m; s = s * s * s;
+        return new Vector3(OKLab.Gamma(3.1275980365f * l - 2.2569789321f * m + 0.1293808914f * s),
+                           OKLab.Gamma(-1.0908951434f * l + 2.4132402457f * m - 0.3223450984f * s),
+                           OKLab.Gamma(-0.0260167007f * l - 0.5080943481f * m + 1.5341110270f * s));
     }
 
     static OKLab LutAt(OKLab[] lut, float t)
@@ -332,6 +442,8 @@ sealed class RimRaster
     {
         var lut = f.Lut;
         if (lut.Length == 0) return;
+        RefreshLutRgb(f);
+        var ring = lutRgb;
         if (f.Lumn)
         {
             // Lumn: the ring already holds the two-colour 60/40 gradient. The thin rim stays at
@@ -346,7 +458,7 @@ sealed class RimRaster
                 for (int i = from; i < to; i++)
                 {
                     float pos = (i + 0.5f) / perimeter;
-                    var rgb = LutAt(lut, pos + f.Phase).Srgb;
+                    var rgb = Vector3.Clamp(RgbAt(ring, pos + f.Phase), Vector3.Zero, Vector3.One);
                     colR[i] = rgb.X * 255; colG[i] = rgb.Y * 255; colB[i] = rgb.Z * 255;
                     float w3 = MathF.Cos(twoPiL * 3f * (pos + f.Travel));
                     float w6 = MathF.Cos(twoPiL * (6f * pos + 8f * f.Travel) + 0.8f);
@@ -354,46 +466,55 @@ sealed class RimRaster
                     float washW = 1.85f * MathF.Pow(lobe, 1.35f);
                     kTube[i] = 0.90f;
                     kNear[i] = washW;
+                    nearOffset[i] = 0;
                     drive[i] = beatDrive;
                 }
             });
             return;
         }
         int count = Math.Clamp(f.Quality, 0, 2) + 2;
-        for (int k = 0; k < count; k++) lightLabs[k] = LutAt(lut, (float)k / count + 0.17f);
+        bool proportional = f.ProportionalAlbumColor;
+        Span<Vector3> lightRgb = stackalloc Vector3[4];
+        for (int k = 0; k < count; k++) lightRgb[k] = RgbAt(ring, (float)k / count + 0.17f);
+        var lights4 = lightRgb.ToArray();
         float bottomCentre = (W + H + 0.5f * W) / (2f * (W + H));
         const float twoPi = 2 * MathF.PI;
         float intensity = f.Intensity;
+        float eqAmount = Math.Clamp(f.EqAmount, 0f, 1f);
+        int stride = Depth + 1;
         Parallel.For(0, 4, part =>
         {
             int from = perimeter * part / 4, to = perimeter * (part + 1) / 4;
             for (int i = from; i < to; i++)
             {
                 float pos = (i + 0.5f) / perimeter;
-                var col = LutAt(lut, pos + f.Phase);
-                float lights = 0, lL = 0, lA = 0, lB = 0;
+                var col = RgbAt(ring, pos + f.Phase);
+                float lights = 0;
+                var lightCol = Vector3.Zero;
                 for (int k = 0; k < count; k++)
                 {
                     float head = f.Travel + (float)k / count;
                     head -= MathF.Floor(head);
                     float s = Streak(pos, head, 0.11f);
                     lights += s;
-                    lL += lightLabs[k].L * s; lA += lightLabs[k].A * s; lB += lightLabs[k].B * s;
+                    if (!proportional) lightCol += lights4[k] * s;
                 }
-                float inv = 1 / Math.Max(lights, 1e-4f);
+                lightCol /= Math.Max(lights, 1e-4f);
                 float lw = Math.Clamp(lights, 0, 1) * f.Streaks;
                 float spark = f.Accent * lw;
-                if (lw * 0.85f > 0.002f)
-                    col = col.Mix(new OKLab(lL * inv, lA * inv, lB * inv), lw * 0.85f);
-                var rgb = col.Srgb;
-                colR[i] = rgb.X * 255; colG[i] = rgb.Y * 255; colB[i] = rgb.Z * 255;
+                // Blend the comet into the band perceptually, in the shader's own OKLab.
+                if (!proportional && lw * 0.85f > 0.002f)
+                    col = FromP3Oklab(Vector3.Lerp(P3Oklab(col), P3Oklab(lightCol), lw * 0.85f));
+                col = Vector3.Clamp(col, Vector3.Zero, Vector3.One);
+                colR[i] = col.X * 255; colG[i] = col.Y * 255; colB[i] = col.Z * 255;
 
                 float e = pos - bottomCentre + 0.5f;
                 e = MathF.Abs(e - MathF.Floor(e) - 0.5f) * 2;
                 float fi = e * 23;
                 int b0 = Math.Min((int)fi, 23), b1 = Math.Min(b0 + 1, 23);
                 float eq = f.Eq[b0] + (f.Eq[b1] - f.Eq[b0]) * (fi - MathF.Floor(fi));
-                float eqGain = 1 + (0.3f + 1.4f * eq - 1) * f.EqAmount;
+                float eqGain = 1 + (0.3f + 1.4f * eq - 1) * eqAmount;
+                nearOffset[i] = (int)MathF.Round(Math.Clamp(eq, 0f, 1f) * (NearLevels - 1)) * stride;
 
                 float flow = 0.72f + 0.28f * (0.5f + 0.5f * MathF.Sin((pos * 34 - f.ClockValue * 0.9f) * twoPi))
                                            * (0.6f + 0.4f * MathF.Sin((pos * 9 + f.ClockValue * 0.31f) * twoPi));
@@ -430,15 +551,20 @@ sealed class RimRaster
     {
         var (sx0, sy0, width, height) = Strips[s];
         uint* dst = (uint*)destination;
-        var pIdx = pIndex[s]; var rIdx = rowIndex[s];
+        var pIdx = pIndex[s]; var pDl = pDelta[s]; var rIdx = rowIndex[s];
+        float blendT = pBlendT;
+        int per = perimeter;
         var lut = cLut;
         if (lut.Length == 0) return;
+        bool dith = dither;
+        uint frame = frameIndex;
         float drive = cDrive;
         float nebScale = MathF.Max(thickness0 * 0.62f, 1f);
         float th = MathF.Max(cTh, 1f);
         float tr = Frac(cTravel);
-        float band = Math.Clamp(th * 0.028f, 1.25f, 5.0f);
-        var shootCol = LutAt(lut, Frac(tr + 0.12f)).Lerp(new OKLab(1, 0, 0), 0.56f).Srgb;
+        // The shader's band uses the unswelled thickness.
+        float band = Math.Clamp(thickness0 * 0.028f, 1.25f, 5.0f);
+        var shootCol = Vector3.Lerp(RgbAt(lutRgb, tr + 0.12f), Vector3.One, 0.56f);
         float shootBase = (0.32f + 0.68f * cAccent) * cStreaks;
         float rimK = 0.92f + 0.25f * cPulse;
         float rimA = 0.88f + 0.12f * cPulse;
@@ -454,13 +580,15 @@ sealed class RimRaster
                 for (int i = 0; i < width; i++, k++)
                 {
                     float d = rIdx[k] + 0.5f;
-                    float pos = (pIdx[k] + 0.5f) / perimeter;
+                    int pi = pIdx[k] + (int)MathF.Round(pDl[k] * blendT);
+                    if (pi < 0) pi += per; else if (pi >= per) pi -= per;
+                    float pos = (pi + 0.5f) / per;
                     float arc = 0.5f + 0.5f * MathF.Cos(12.5663706f * (pos - tr));
                     float rim = MathF.Exp(-d / band) * (0.18f + 0.82f * arc);
                     float shootRaw = Streak(pos, tr, 0.105f) * shootBase * MathF.Exp(-d / (band * 2.4f));
                     float veil = veilK * (1f - Smooth(0f, th * 1.55f, d));
                     float edgeFade = 1f - Smooth(1.20f * th, 1.55f * th, d);
-                    var rimCol = LutAt(lut, pos + cPhase).Srgb;
+                    var rimCol = RgbAt(lutRgb, pos + cPhase);
                     float nebF = nebK * MathF.Exp(-d / nebScale);
                     float r = rimCol.X * nebF + rimCol.X * rim * rimK + shootCol.X * shootRaw * 0.85f + 0.010f * veil;
                     float g = rimCol.Y * nebF + rimCol.Y * rim * rimK + shootCol.Y * shootRaw * 0.85f + 0.012f * veil;
@@ -469,6 +597,12 @@ sealed class RimRaster
                     r = Math.Clamp(r * drive * edgeFade, 0f, a);
                     g = Math.Clamp(g * drive * edgeFade, 0f, a);
                     b = Math.Clamp(b * drive * edgeFade, 0f, a);
+                    if (dith)
+                    {
+                        float n = DitherNoise(sx0 + i, sy0 + j, frame) / 255f;
+                        a = Math.Clamp(a + n, 0f, 1f);
+                        r = Math.Clamp(r + n, 0f, a); g = Math.Clamp(g + n, 0f, a); b = Math.Clamp(b + n, 0f, a);
+                    }
                     uint A = (uint)Math.Clamp((int)MathF.Round(a * 255f), 0, 255);
                     uint R = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(r * 255f), 0, 255));
                     uint G = Math.Min(A, (uint)Math.Clamp((int)MathF.Round(g * 255f), 0, 255));
@@ -525,7 +659,7 @@ sealed class RimRaster
                     float halo = MathF.Exp(-d2 / (r2 * 4f));
                     float core = halo * halo * halo * halo;
                     float glint = (1f - Smooth(0.91f, 1.08f, MathF.Sqrt(MathF.Abs(dx) / denom) + MathF.Sqrt(MathF.Abs(dy) / denom))) * (0.36f + 0.62f * star.Anchor);
-                    float sa = (core * 0.95f + halo * 0.32f + glint) * star.Weight * edgeFade;
+                    float sa = ((core * 0.95f + halo * 0.32f) * star.Weight + glint * star.GlintWeight) * edgeFade;
                     if (sa < 0.002f) continue;
                     AddPixel(dst, idx, star.R * sa * drive, star.G * sa * drive, star.B * sa * drive, sa * 0.82f * drive);
                 }
@@ -593,12 +727,17 @@ sealed class RimRaster
     public unsafe void Render(int s, IntPtr destination)
     {
         if (constellation) { RenderConstellation(s, destination); return; }
-        var (_, _, width, height) = Strips[s];
+        var (sx0, sy0, width, height) = Strips[s];
         int rows = maxRow;
+        bool dith = dither;
+        uint frame = frameIndex;
+        var aCurveF = lumn ? lumnAlphaCurveF : alphaCurveF;
         var tb = tube; var nr = near; var hb = hazeBloom;
-        var kT = kTube; var kN = kNear; var dr = drive;
+        var kT = kTube; var kN = kNear; var dr = drive; var nOff = nearOffset;
         var cr = colR; var cg = colG; var cb = colB;
-        var pIdx = pIndex[s]; var rIdx = rowIndex[s];
+        var pIdx = pIndex[s]; var pDl = pDelta[s]; var rIdx = rowIndex[s];
+        float blendT = pBlendT;
+        int per = perimeter;
         var aCurve = lumn ? lumnAlphaCurve : alphaCurve;
         var gCurve = lumn ? lumnGainCurve : gainCurve;
         int parts = Math.Clamp(Environment.ProcessorCount, 1, 8);
@@ -613,9 +752,23 @@ sealed class RimRaster
                 {
                     int r = rIdx[k];
                     if (r >= rows) { dst[k] = 0; continue; }
-                    int p = pIdx[k];
-                    float g = (tb[r] * kT[p] + nr[r] * kN[p] + hb[r]) * dr[p];
+                    int p = pIdx[k] + (int)MathF.Round(pDl[k] * blendT);
+                    if (p < 0) p += per; else if (p >= per) p -= per;
+                    float g = (tb[r] * kT[p] + nr[nOff[p] + r] * kN[p] + hb[r]) * dr[p];
                     int gi = g >= CurveSize - 1 ? CurveSize - 1 : (int)g;
+                    if (dith)
+                    {
+                        float n = DitherNoise(sx0 + i, sy0 + j, frame);
+                        float af = aCurveF[gi] + n;
+                        uint ad = af <= 0 ? 0u : (uint)Math.Min(255, (int)(af + 0.5f));
+                        if (ad == 0) { dst[k] = 0; continue; }
+                        float gd = gCurve[gi];
+                        uint Rd = (uint)Math.Clamp((int)(cr[p] * gd + n + 0.5f), 0, (int)ad);
+                        uint Gd = (uint)Math.Clamp((int)(cg[p] * gd + n + 0.5f), 0, (int)ad);
+                        uint Bd = (uint)Math.Clamp((int)(cb[p] * gd + n + 0.5f), 0, (int)ad);
+                        dst[k] = (ad << 24) | (Rd << 16) | (Gd << 8) | Bd;
+                        continue;
+                    }
                     uint a = aCurve[gi];
                     if (a == 0) { dst[k] = 0; continue; }
                     float gain = gCurve[gi];

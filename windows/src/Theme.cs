@@ -7,28 +7,30 @@ using System.Text.Json.Serialization;
 namespace BeatBorder;
 
 /// A portable BeatBorder look, matching the macOS `BeatBorderTheme` JSON schema (version 1).
-/// Only appearance and beat-feel values travel; permissions, displays and login items stay local.
+/// Only appearance and beat-feel values travel; displays and startup settings stay local. Keys are
+/// written in sorted order like the Mac's `.sortedKeys` encoder.
 public sealed class BeatBorderTheme
 {
-    public int Version { get; set; } = 1;
-    public string Name { get; set; } = "My BeatBorder";
-    public string Mode { get; set; } = "musicSync";
-    public string ColorSource { get; set; } = "album";
-    public string ColorStyle { get; set; } = "vibrant";
-    public double Intensity { get; set; } = 0.85;
-    public double Thickness { get; set; } = 60.0;
-    public double Sensitivity { get; set; } = 0.6;
-    public string Quality { get; set; } = "extreme";
-    public string? FrameRateLimit { get; set; } = "infinite";
-    public string? Resolution { get; set; } = "native";
-    public bool Equalizer { get; set; } = true;
-    public bool MovingLights { get; set; } = true;
-    public bool ReduceFlashing { get; set; } = false;
-    public bool WhiteCoverAccents { get; set; } = false;
-    public double SyncOffset { get; set; } = 0.0;
-    public string CustomA { get; set; } = "#FF3CAC";
-    public string CustomB { get; set; } = "#2B86C5";
-    public bool? Hdr { get; set; }
+    [JsonPropertyOrder(18)] public int Version { get; set; } = 1;
+    [JsonPropertyOrder(10)] public string Name { get; set; } = "My BeatBorder";
+    [JsonPropertyOrder(8)] public string Mode { get; set; } = "musicSync";
+    [JsonPropertyOrder(0)] public string ColorSource { get; set; } = "album";
+    [JsonPropertyOrder(1)] public string ColorStyle { get; set; } = "vibrant";
+    [JsonPropertyOrder(7)] public double Intensity { get; set; } = 0.85;
+    [JsonPropertyOrder(17)] public double Thickness { get; set; } = 60.0;
+    [JsonPropertyOrder(15)] public double Sensitivity { get; set; } = 0.6;
+    [JsonPropertyOrder(11)] public string Quality { get; set; } = "extreme";
+    [JsonPropertyOrder(5)] public string? FrameRateLimit { get; set; } = "infinite";
+    [JsonPropertyOrder(14)] public string? Resolution { get; set; } = "native";
+    [JsonPropertyOrder(4)] public bool Equalizer { get; set; } = true;
+    [JsonPropertyOrder(9)] public bool MovingLights { get; set; } = true;
+    [JsonPropertyOrder(12)] public bool ReduceFlashing { get; set; } = false;
+    [JsonPropertyOrder(19)] public bool WhiteCoverAccents { get; set; } = false;
+    [JsonPropertyOrder(16)] public double SyncOffset { get; set; } = 0.0;
+    [JsonPropertyOrder(2)] public string CustomA { get; set; } = "#FF3CAC";
+    [JsonPropertyOrder(3)] public string CustomB { get; set; } = "#2B86C5";
+    /// HDR glow is macOS-only; it's carried through so a Mac theme keeps it.
+    [JsonPropertyOrder(6)] public bool? Hdr { get; set; }
 }
 
 public static class ThemeIO
@@ -137,8 +139,9 @@ public static class ThemeIO
         ReduceFlashing = s.ReduceFlashing,
         WhiteCoverAccents = s.WhiteCoverAccents,
         SyncOffset = s.SyncOffset,
-        CustomA = s.CustomA,
-        CustomB = s.CustomB,
+        CustomA = ColorMath.NormalizeColor(s.CustomA) ?? "#FF3CAC",
+        CustomB = ColorMath.NormalizeColor(s.CustomB) ?? "#2B86C5",
+        Hdr = s.Hdr,
     };
 
     public static string ToJson(BeatBorderTheme theme) => JsonSerializer.Serialize(theme, json);
@@ -174,29 +177,46 @@ public static class ThemeIO
             s.MovingLights = theme.MovingLights;
             s.ReduceFlashing = theme.ReduceFlashing;
             s.WhiteCoverAccents = theme.WhiteCoverAccents;
-            if (ColorMath.ParseHex(theme.CustomA) is { } a) s.CustomA = ColorMath.ToHex(a);
-            if (ColorMath.ParseHex(theme.CustomB) is { } b) s.CustomB = ColorMath.ToHex(b);
+            if (ColorMath.NormalizeColor(theme.CustomA) is { } a) s.CustomA = a;
+            if (ColorMath.NormalizeColor(theme.CustomB) is { } b) s.CustomB = b;
+            if (theme.Hdr is bool hdr) s.Hdr = hdr;
         });
     }
 
+    /// Writes the theme atomically (a temporary file, then a rename), like the Mac's `.atomic` write.
     public static void ExportFile(string path, SettingsData s, string? name = null)
     {
         var safe = string.IsNullOrWhiteSpace(name) ? "My BeatBorder" : name!;
-        File.WriteAllText(path, ExportJson(s, safe));
+        string temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        File.WriteAllText(temp, ExportJson(s, safe));
+        File.Move(temp, path, overwrite: true);
     }
 
-    /// Reads and applies a theme file. Returns success, a user-facing message and the theme name.
-    public static (bool Ok, string Message, string Name) ImportFile(string path)
+    /// The Mac's "safeName(name) + .beatborder.json".
+    public static string FileName(string name)
     {
+        var safe = (name ?? "").Trim().Replace("/", "-").Replace(":", "-").Replace("\\", "-");
+        return (safe.Length == 0 ? "BeatBorder Theme" : safe) + ".beatborder.json";
+    }
+
+    /// Reads and applies a theme file. On failure, returns the Mac's alert title and message.
+    /// Success is silent, as on the Mac.
+    public static (bool Ok, string Title, string Message) ImportFile(string path)
+    {
+        BeatBorderTheme theme;
         try
         {
-            var theme = Parse(File.ReadAllText(path));
-            Apply(theme);
-            return (true, $"Imported \"{theme.Name}\".", theme.Name);
+            theme = JsonSerializer.Deserialize<BeatBorderTheme>(File.ReadAllText(path), json)
+                    ?? throw new InvalidDataException("The file is empty.");
         }
         catch (Exception e)
         {
-            return (false, "Couldn't read that theme. Choose a .beatborder.json file exported from BeatBorder.\n\n" + e.Message, "");
+            return (false, "Couldn't read that theme", "Choose a .beatborder.json file exported from BeatBorder.\n\n" + e.Message);
         }
+        if (theme.Version != 1)
+            return (false, "This theme needs a newer BeatBorder",
+                    $"The file uses theme version {theme.Version}; this build understands version 1.");
+        Apply(theme);
+        return (true, "", "");
     }
 }

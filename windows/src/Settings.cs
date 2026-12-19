@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -362,7 +363,14 @@ public sealed record SettingsData
     public bool MiniPlayer { get; set; } = false;
     public bool ReduceFlashing { get; set; } = false;
     public MusicSource MusicSource { get; set; } = MusicSource.Automatic;
+    /// The welcome window has been completed (the Mac's onboardingDone).
     public bool WelcomeShown { get; set; } = false;
+    /// HDR glow (macOS only). Kept so themes from a Mac round-trip unchanged.
+    [JsonPropertyName("hdr")]
+    public bool Hdr { get; set; } = false;
+    /// The Settings window's "Star BeatBorder on GitHub" row was dismissed.
+    [JsonPropertyName("hideStarPrompt")]
+    public bool HideStarPrompt { get; set; } = false;
 }
 
 static class Settings
@@ -402,10 +410,28 @@ static class Settings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(FilePath), Json) ?? new SettingsData();
+            {
+                string text = File.ReadAllText(FilePath);
+                var data = JsonSerializer.Deserialize<SettingsData>(text, Json) ?? new SettingsData();
+                // Someone upgrading from a build without the welcome window has used BeatBorder
+                // already: no welcome for them (the Mac's hasEarlierPreferences).
+                if (!data.WelcomeShown && !HasKey(text, nameof(SettingsData.WelcomeShown))) data.WelcomeShown = true;
+                return data;
+            }
         }
         catch (Exception e) { Log.Write("Settings unreadable, using defaults: " + e.Message); }
         return new SettingsData();
+    }
+
+    static bool HasKey(string json, string key)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.EnumerateObject().Any(p => string.Equals(p.Name, key, StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return false; }
     }
 
     public static void Update(Action<SettingsData> change)
@@ -425,8 +451,10 @@ static class Settings
         Changed?.Invoke();
     }
 
-    public static Vector3 CustomAColor => ColorMath.ParseHex(current.CustomA) ?? ColorMath.Hex(0xFF3CAC);
-    public static Vector3 CustomBColor => ColorMath.ParseHex(current.CustomB) ?? ColorMath.Hex(0x2B86C5);
+    /// The custom gradient colours in sRGB. Wide-gamut `p3:` values (from a Mac theme) are mapped
+    /// into sRGB here and stored unchanged, so exporting the theme again keeps them.
+    public static Vector3 CustomAColor => ColorMath.ParseColor(current.CustomA) ?? ColorMath.Hex(0xFF3CAC);
+    public static Vector3 CustomBColor => ColorMath.ParseColor(current.CustomB) ?? ColorMath.Hex(0x2B86C5);
 }
 
 static class Log

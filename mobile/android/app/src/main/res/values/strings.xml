@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BeatBorder</string>
+    <string name="channel_light">Light</string>
+    <string name="channel_light_description">Shown while the light is on. Android needs it to keep the light drawn over other apps.</string>
+    <string name="notification_on">Light on</string>
+    <string name="action_turn_off">Turn Light Off</string>
+    <string name="action_allow_beat_sync">Allow Beat Sync</string>
+    <string name="shortcut_turn_on">Turn Light On</string>
+    <string name="shortcut_turn_off">Turn Light Off</string>
+    <string name="tile_on">On</string>
+    <string name="tile_off">Off</string>
+    <string name="tile_needs_permission">Needs permission</string>
+    <string name="mini_player">BeatBorder mini player</string>
+    <string name="mini_player_hide">Hide Mini Player</string>
+    <string name="previous_track">Previous Track</string>
+    <string name="next_track">Next Track</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="playback_position">Playback position</string>
+</resources>

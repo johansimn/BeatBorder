@@ -42,8 +42,9 @@ static class Program
         return ((OKLab[])mi.Invoke(null, new object[] { labs })!).ToList();
     }
 
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "render") return ParityRender.Run(args[1], args[2]);
         var dataDir = Path.Combine(Path.GetTempPath(), "beatborder-win-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dataDir);
         Environment.SetEnvironmentVariable("BEATBORDER_DATA_DIR", dataDir);
@@ -59,6 +60,13 @@ static class Program
             TestPatternPrediction();
             TestSettingsPresetsAndTheme();
             TestConstellation();
+            TestUiText();
+            TestTrayMenuModel();
+            TestSettingsModelAndLayout();
+            TestWindowGeometry();
+            TestUpdater();
+            TestThemeColors();
+            TestSettingsDefaultsAndUpgrade(dataDir);
         }
         finally
         {
@@ -521,6 +529,295 @@ static class Program
         {
             // The grid is stamped on the heard timeline too; it must be finite and not ahead of the audio clock.
             Check(double.IsFinite(ds.GridTime) && ds.GridTime > baseTime, "BeatDetector latency moves the tempo grid");
+        }
+    }
+
+    // MARK: UI text, menu, Settings and updater (the models the WinForms windows render)
+
+    static void TestUiText()
+    {
+        Check(UiText.Round(2.5) == 3 && UiText.Round(-2.5) == -3 && UiText.Round(0.49) == 0, "Swift rounding (halves away from zero)");
+        Check(UiText.GlowValue(1.5) == "100 %" && UiText.GlowValue(0.75) == "50 %" && UiText.GlowValue(0.2) == "13 %", "Glow value N %");
+        Check(UiText.WidthValue(90) == "90 pt" && UiText.WidthValue(20.4) == "20 pt", "Width value N pt");
+        Check(UiText.PunchValue(0) == "No flashes" && UiText.PunchValue(0.009) == "No flashes" && UiText.PunchValue(0.5) == "50 %",
+              "Beat punch value");
+        Check(UiText.TimingValue(0) == "Automatic" && UiText.TimingValue(0.4) == "Automatic", "Beat timing automatic");
+        Check(UiText.TimingValue(-35) == "35 ms earlier" && UiText.TimingValue(120) == "120 ms later", "Beat timing earlier/later");
+        Near(UiText.EarlierOffset(7), 0, 1e-9, "5 ms Earlier snaps 7 to 0");
+        Near(UiText.LaterOffset(7), 10, 1e-9, "5 ms Later snaps 7 to 10");
+        Near(UiText.EarlierOffset(7.5), 5, 1e-9, "5 ms Earlier rounds 7.5 up first");
+        Near(UiText.EarlierOffset(-7.5), -15, 1e-9, "5 ms Earlier rounds -7.5 away from zero");
+        Near(UiText.EarlierOffset(-100), -100, 1e-9, "5 ms Earlier clamps at -100");
+        Near(UiText.LaterOffset(300), 300, 1e-9, "5 ms Later clamps at 300");
+        Near(UiText.LaterOffset(-2), 5, 1e-9, "5 ms Later from -2");
+        Check(UiText.WidthTitle(AnimationMode.Lumn) == "Thickness" && UiText.WidthTitle(AnimationMode.MusicSync) == "Width", "Width/Thickness title");
+        Check(UiText.Time(0) == "0:00" && UiText.Time(65.9) == "1:05" && UiText.Time(3725) == "1:02:05", "mini player time format");
+        Check(UiText.AppList(Array.Empty<string>()) == "Spotify or Apple Music" && UiText.AppList(new[] { "Spotify", "Apple Music" }) == "Spotify and Apple Music",
+              "welcome app list");
+        Check(UiText.TrayTooltip(true) == "BeatBorder is on — click to turn off, right-click for more", "tray tooltip (on)");
+        Check(UiText.MenuBeatStatus(new BeatStatus(BeatStatusKind.Listening), "Spotify", true, true) == "Beat Sync: listening to Spotify",
+              "menu status listening");
+        Check(UiText.MenuBeatStatus(new BeatStatus(BeatStatusKind.Listening, SystemWide: true), "Spotify", true, true)
+              == "Beat Sync: listening to Spotify (all system sound)", "menu status system-wide fallback");
+        Check(UiText.MenuBeatStatus(new BeatStatus(BeatStatusKind.Waiting), "Apple Music", true, true) == "Beat Sync: press play in Apple Music"
+              && UiText.MenuBeatStatus(new BeatStatus(BeatStatusKind.Waiting), "Apple Music", false, true) == "Beat Sync: waiting for music",
+              "menu status waiting");
+        Check(UiText.MenuBeatStatus(new BeatStatus(BeatStatusKind.Off), "Spotify", false, false) == "Beat Sync: off (choose Music Sync, Constellation or Lumn)",
+              "menu status off for non-beat modes");
+        Check(UiText.MenuBeatStatus(new BeatStatus(BeatStatusKind.Failed, "boom"), "Spotify", true, true) == "Beat Sync unavailable: boom",
+              "menu status failure");
+        Check(UiText.SettingsBeatStatus(new BeatStatus(BeatStatusKind.Silent), "Spotify", true) == "Ready"
+              && UiText.SettingsBeatStatus(new BeatStatus(BeatStatusKind.Listening), "Spotify", true) == "Listening to Spotify",
+              "Settings beat status");
+        Check(UiText.LatencyNote("Spotify", 48).StartsWith("Spotify's output delay of 48 ms is compensated automatically."), "latency note with value");
+        Check(UiText.QualityNote(Quality.Normal) == "Standard shader detail and beat analysis.", "quality note (Normal) matches Mac");
+        Check(UiText.FrameRateNote(FrameRateLimit.Fps120).StartsWith("Caps the light at 120 fps while music plays"), "frame rate note");
+        Check(UiText.ResolutionNote(RenderResolution.K4).StartsWith("Renders the glow at 4K and supersamples"), "resolution note 4K");
+        Check(UiText.HdrNote.Contains("macOS-only"), "HDR note says macOS-only");
+
+        Near(OutputLatencyModel.Seconds(0, 0, false), 0.035, 1e-9, "latency floor 35 ms");
+        Near(OutputLatencyModel.Seconds(400_000, 100_000, false), 0.06, 1e-9, "latency = stream + 2 periods");
+        Near(OutputLatencyModel.Seconds(400_000, 100_000, true), 0.26, 1e-9, "Bluetooth adds 200 ms");
+        Near(OutputLatencyModel.Seconds(50_000_000, 0, false), 0.035, 1e-9, "implausible engine latency ignored");
+        Check(OutputLatencyModel.LooksBluetooth("BTHENUM", null, null) && OutputLatencyModel.LooksBluetooth(null, @"{2}.\\?\bthenum#{...}", null)
+              && OutputLatencyModel.LooksBluetooth("MMDEVAPI", null, "Headphones (WH-1000XM4 Hands-Free)")
+              && !OutputLatencyModel.LooksBluetooth("HDAUDIO", @"{2}.\\?\hdaudio#func_01", "Speakers (Realtek(R) Audio)"), "Bluetooth endpoint detection");
+    }
+
+    static string[] Ids(IEnumerable<MenuEntry> entries) => entries.Select(e => e.Id).ToArray();
+
+    static void TestTrayMenuModel()
+    {
+        var s = new SettingsData { Enabled = true, Mode = AnimationMode.MusicSync, ColorSource = ColorSource.Album, ColorStyle = ColorStyle.Vibrant, Intensity = 0.75 };
+        var playing = TrayMenuModel.Build(new TrayMenuState(s, "Song", "Artist", true, true, "Spotify", "Spotify", new BeatStatus(BeatStatusKind.Listening)));
+        Check(Ids(playing).SequenceEqual(new[] { "nowPlaying", "controls", "-", "light", "animation", "colors", "glow", "-", "status", "-", "checkUpdates", "settings", "quit" }),
+              "tray menu order matches the Mac status menu: " + string.Join(",", Ids(playing)));
+        var np = playing[0];
+        Check(np.Kind == MenuEntryKind.NowPlaying && np.Title == "Song" && np.Subtitle == "Artist" && !np.Enabled, "now playing item");
+        Check(playing[1].Kind == MenuEntryKind.Controls && playing[1].Checked, "controls row shows pause while playing");
+        var light = playing.First(e => e.Id == "light");
+        Check(light.Title == "Light On" && light.Checked, "Light On item");
+        var anim = playing.First(e => e.Id == "animation").Children!;
+        Check(anim.Count == 6 && anim.All(e => e.Subtitle.Length > 0) && anim.Count(e => e.Checked) == 1
+              && anim.First(e => e.Checked).Id == "mode:MusicSync", "Animation submenu with subtitles and one checkmark");
+        var colors = playing.First(e => e.Id == "colors").Children!;
+        Check(Ids(colors).SequenceEqual(new[]
+              {
+                  "style:TrueMatch", "style:Vibrant", "style:TrueNeutrals", "-", "source:Album", "-", "source:Custom", "-",
+                  "source:Sunset", "source:Ocean", "source:Neon", "source:Aurora", "source:Mono", "source:TrueWhite", "source:TrueBlack",
+                  "-", "pickStart", "pickEnd",
+              }), "Colors submenu order and separators: " + string.Join(",", Ids(colors)));
+        Check(colors.First(e => e.Id == "pickStart").Title == "Pick Gradient Start Color…" && colors.First(e => e.Id == "pickEnd").Title == "Pick Gradient End Color…",
+              "gradient picker titles");
+        Check(colors.Where(e => e.Id.StartsWith("style:")).All(e => e.Subtitle.Length > 0), "colour styles have subtitles");
+        var glow = playing.First(e => e.Id == "glow");
+        Check(glow.Kind == MenuEntryKind.Slider && glow.Title == "Glow" && glow.Subtitle == "50 %", "inline Glow slider");
+        Check(playing.First(e => e.Id == "status").Title == "Beat Sync: listening to Spotify", "status line");
+        Check(playing.Last().Title == "Quit BeatBorder" && playing[^2].Title == "Settings…" && playing[^3].Title == "Check for Updates…", "menu footer titles");
+        Check(!playing.Any(e => e.Title.Contains("Width") || e.Title.Contains("Beat Punch") || e.Title.Contains("Beat Delay") || e.Title == "More"),
+              "Settings-only items left the tray menu");
+
+        var idle = TrayMenuModel.Build(new TrayMenuState(s, null, null, false, true, "Apple Music", "Apple Music", new BeatStatus(BeatStatusKind.Waiting)));
+        Check(idle[0].Title == "Apple Music isn't playing anything" && !idle[0].Enabled && idle[1].Id == "controls" && !idle[1].Checked,
+              "running player with nothing playing");
+        var closed = TrayMenuModel.Build(new TrayMenuState(s, null, null, false, false, "Spotify", "Spotify", new BeatStatus(BeatStatusKind.Waiting)));
+        Check(closed[0].Id == "openPlayer" && closed[0].Title == "Open Spotify" && closed[0].Enabled && closed[1].Id == "-", "Open <player> when it isn't running");
+        var none = TrayMenuModel.Build(new TrayMenuState(s, null, null, false, false, "Spotify", null, new BeatStatus(BeatStatusKind.Off)));
+        Check(none[0].Title == "Install Spotify or Apple Music to sync with music" && !none[0].Enabled, "install hint without a player");
+        var off = TrayMenuModel.Build(new TrayMenuState(s with { Enabled = false }, null, null, false, false, "Spotify", null, new BeatStatus(BeatStatusKind.Off)));
+        Check(!off.First(e => e.Id == "light").Checked, "Light On unchecked when off");
+    }
+
+    static SettingsContext Ctx(StartupState startup = StartupState.Off) =>
+        new("Spotify", 48, new BeatStatus(BeatStatusKind.Listening), startup);
+
+    static string[] RowIds(List<SettingsSection> m, string section) => m.First(x => x.Title == section).Rows.Select(r => r.Id).ToArray();
+
+    static void TestSettingsModelAndLayout()
+    {
+        var d = new SettingsData();
+        var m = SettingsModel.Build(d, Ctx());
+        Check(m.Select(x => x.Title).SequenceEqual(new[] { "General", "Light", "Performance", "Theme", "Beat", "Displays", "Updates", "Accessibility", "" }),
+              "Settings sections in Mac order");
+        Check(RowIds(m, "General").SequenceEqual(new[] { "enabled", "musicSource", "launchAtLogin", "miniPlayer" }), "General rows");
+        Check(RowIds(m, "Light").SequenceEqual(new[] { "mode", "colorSource", "colorStyle", "colorStyleNote", "intensity", "thickness", "movingLights", "equalizer" }),
+              "Light rows (album + Vibrant)");
+        Check(RowIds(m, "Performance").SequenceEqual(new[] { "quality", "qualityNote", "frameRateLimit", "frameRateNote", "resolution", "resolutionNote" }),
+              "Performance rows");
+        Check(RowIds(m, "Beat").SequenceEqual(new[] { "sensitivity", "syncOffset", "timingButtons", "latencyNote", "beatStatus" }), "Beat rows");
+        Check(RowIds(m, "Displays").SequenceEqual(new[] { "displays", "hdr", "hdrNote", "hideFromCapture" }), "Displays rows");
+        Check(RowIds(m, "Updates").SequenceEqual(new[] { "autoCheckUpdates", "updatesRow", "logsRow" }), "Updates rows");
+        Check(m.First(x => x.Title == "Accessibility").Footer == UiText.ReduceFlashingFooter, "Reduce Flashing footer");
+        var rows = m.SelectMany(x => x.Rows).ToDictionary(r => r.Id);
+        Check(rows["enabled"].Label == "Light on" && rows["miniPlayer"].Label == "Mini player" && rows["launchAtLogin"].Label == "Launch at login",
+              "General labels");
+        Check(rows["intensity"].Text == UiText.GlowValue(d.Intensity) && rows["thickness"].Label == "Width" && rows["sensitivity"].Label == "Beat punch"
+              && rows["syncOffset"].Label == "Beat timing" && rows["syncOffset"].Text == "Automatic", "slider labels and values");
+        Check(!rows["hdr"].Enabled && rows["hdrNote"].Text == UiText.HdrNote, "HDR glow is shown disabled with a macOS-only note");
+        Check(rows["updatesRow"].Label == "Check for Updates…" && rows["updatesRow"].Text == UiText.UpdatesCaption, "updates row");
+        Check(rows["star"].Label == "Star BeatBorder on GitHub", "Star link shown by default");
+        Check(rows["colorStyleNote"].Text == d.ColorStyle.Subtitle(), "colour style caption follows the style");
+
+        var trueMatch = SettingsModel.Build(d with { ColorStyle = ColorStyle.TrueMatch }, Ctx());
+        Check(RowIds(trueMatch, "Light").Contains("whiteCoverAccents"), "white-cover accents for Album + True Match");
+        var custom = SettingsModel.Build(d with { ColorSource = ColorSource.Custom, ColorStyle = ColorStyle.TrueMatch }, Ctx());
+        Check(!RowIds(custom, "Light").Contains("whiteCoverAccents") && RowIds(custom, "Light").Contains("customA") && RowIds(custom, "Light").Contains("customB"),
+              "gradient rows only for Custom Gradient");
+        var lumn = SettingsModel.Build(d with { Mode = AnimationMode.Lumn }, Ctx()).SelectMany(x => x.Rows).ToDictionary(r => r.Id);
+        Check(lumn["thickness"].Label == "Thickness" && !lumn["movingLights"].Enabled && !lumn["equalizer"].Enabled, "Lumn disables moving lights and equalizer");
+        var con = SettingsModel.Build(d with { Mode = AnimationMode.Constellation }, Ctx()).SelectMany(x => x.Rows).ToDictionary(r => r.Id);
+        Check(con["movingLights"].Enabled && !con["equalizer"].Enabled && con["movingLights"].Help == "Show a shooting star along the rim.",
+              "Constellation keeps moving lights, disables equalizer");
+        var hidden = SettingsModel.Build(d with { HideStarPrompt = true }, Ctx());
+        Check(!hidden.Any(x => x.Title.Length == 0), "dismissed Star prompt stays hidden");
+        Check(RowIds(SettingsModel.Build(d, Ctx(StartupState.Unavailable)), "General").Contains("launchNote")
+              && !SettingsModel.Build(d, Ctx(StartupState.Unavailable)).SelectMany(x => x.Rows).First(r => r.Id == "launchAtLogin").Enabled,
+              "launch at login unavailable from a temporary folder");
+        Check(RowIds(SettingsModel.Build(d, Ctx(StartupState.NeedsApproval)), "General").Contains("launchApproval"), "launch at login needs approval row");
+
+        // Layout: everything fits the 480 pt window, rows sit inside their cards and never overlap.
+        foreach (var model in new[] { m, custom, SettingsModel.Build(d, Ctx(StartupState.NeedsApproval)) })
+        {
+            int width = SettingsLayout.ClientWidth - 17;
+            var lay = SettingsLayout.Compute(model, width, SettingsLayout.EstimateText);
+            int total = model.Sum(x => x.Rows.Count);
+            Check(lay.Rows.Count == total && lay.Cards.Count == model.Count, "layout places every row and card");
+            Check(lay.Rows.All(r => r.X >= SettingsLayout.Margin && r.X + r.Width <= width - SettingsLayout.Margin), "rows fit the window width");
+            var ordered = lay.Rows.OrderBy(r => r.Y).ToList();
+            Check(ordered.Zip(ordered.Skip(1)).All(p => p.First.Y + p.First.Height <= p.Second.Y), "rows don't overlap");
+            Check(lay.Rows.All(r => lay.Cards.Any(c => r.Y >= c.Y && r.Y + r.Height <= c.Y + c.Height)), "rows sit inside their cards");
+            Check(lay.Headers.All(h => lay.Rows.All(r => h.Y + h.Height <= r.Y || h.Y >= r.Y + r.Height)), "headers don't overlap rows");
+            Check(lay.Height > SettingsLayout.ClientHeight, "the form scrolls in a 720 pt window, like the Mac");
+            var choice = lay.Row("mode");
+            Check(choice.Height == SettingsLayout.ChoicesHeaderHeight + 6 * SettingsLayout.ChoiceHeight, "animation list height");
+        }
+        Check(SettingsLayout.ClientWidth == 480 && SettingsLayout.ClientHeight == 720, "Settings window is 480 x 720");
+    }
+
+    static void TestWindowGeometry()
+    {
+        Check(MiniPlayerLayout.Width == 320 && MiniPlayerLayout.Height == 96 && MiniPlayerLayout.Art == 70 && MiniPlayerLayout.ArtRadius == 12,
+              "mini player is 320 x 96 with 70 pt artwork");
+        Check(MiniPlayerLayout.TextX + MiniPlayerLayout.TextWidth + MiniPlayerLayout.Padding == MiniPlayerLayout.Width, "mini player text column fits");
+        int top = MiniPlayerLayout.ColumnTop(true, false);
+        int bottom = top + MiniPlayerLayout.TitleHeight + MiniPlayerLayout.ArtistHeight + MiniPlayerLayout.ProgressHeight + MiniPlayerLayout.ControlsHeight
+                     + 3 * MiniPlayerLayout.Spacing;
+        Check(top >= 0 && bottom <= MiniPlayerLayout.Height, $"mini player column fits vertically ({top}..{bottom})");
+        Check(3 * MiniPlayerLayout.ButtonWidth + 2 * MiniPlayerLayout.ButtonSpacing <= MiniPlayerLayout.TextWidth, "mini player controls fit");
+        Check(WelcomeLayout.Width == 520 && WelcomeLayout.Height == 560 && WelcomeLayout.Padding == 32 && WelcomeLayout.Icon == 56, "welcome window geometry");
+        Check(WelcomeLayout.Title == "Welcome to BeatBorder" && WelcomeLayout.LaunchAtLogin == "Open BeatBorder when I log in", "welcome text");
+
+        var screens = new List<(int, int, int, int)> { (0, 0, 1920, 1040), (1920, 0, 2560, 1400) };
+        Check(WindowFrames.IsOnScreen(1580, 24, 320, 96, screens), "mini player default position is on screen");
+        Check(WindowFrames.IsOnScreen(4200, 100, 320, 96, screens), "window on the second display is on screen");
+        Check(!WindowFrames.IsOnScreen(5000, 100, 320, 96, screens) && !WindowFrames.IsOnScreen(100, -200, 320, 96, screens),
+              "window off every display is moved back");
+        WindowFrames.Save("TestFrame", 123, -45);
+        Check(WindowFrames.Load("TestFrame") == (123, -45) && WindowFrames.Load("Missing") == null, "window positions round-trip");
+    }
+
+    static string ReleaseJson(params string[] assets) =>
+        "{\"tag_name\":\"v1.4.0\",\"name\":\"BeatBorder 1.4\",\"html_url\":\"https://github.com/johansimn/BeatBorder/releases/tag/v1.4.0\",\"body\":\"Notes\",\"assets\":["
+        + string.Join(",", assets.Select(a => $"{{\"name\":\"{a}\",\"browser_download_url\":\"https://example.invalid/{a}\",\"size\":10}}")) + "]}";
+
+    static void TestUpdater()
+    {
+        Check(Updater.LatestUrl.EndsWith("/releases/latest"), "updater asks for /releases/latest");
+        Check(Updater.IsNewer("v1.4.0", "1.3.0") && !Updater.IsNewer("v1.3.0", "1.3.0") && !Updater.IsNewer("1.2.9", "1.3.0")
+              && Updater.IsNewer("1.10", "1.9.9"), "version comparison");
+        Check(Updater.DisplayVersion("v1.4.0") == "1.4.0", "display version drops v");
+        Check(Updater.ErrorForStatus(200) == null && Updater.ErrorForStatus(404) == "No BeatBorder release was found on GitHub."
+              && Updater.ErrorForStatus(403) == Updater.ErrorForStatus(429) && Updater.ErrorForStatus(500) == "GitHub returned HTTP 500.",
+              "GitHub error messages");
+        var both = Updater.ParseRelease(ReleaseJson("BeatBorder-macOS.zip", "BeatBorder-Windows-x64.zip", "BeatBorder-Windows-x64.zip.sha256",
+                                                    "BeatBorder-Windows-ARM64.zip", "BeatBorder-Windows-ARM64.zip.sha256"));
+        Check(both.Tag == "v1.4.0" && both.Assets.Count == 5 && both.Notes == "Notes", "release JSON parses");
+        Check(Updater.PickAsset(both, false)?.Name == "BeatBorder-Windows-x64.zip", "x64 picks the x64 zip");
+        Check(Updater.PickAsset(both, true)?.Name == "BeatBorder-Windows-ARM64.zip", "ARM64 picks the ARM64 zip");
+        var armOnly = Updater.ParseRelease(ReleaseJson("BeatBorder-Windows-ARM64.zip"));
+        Check(Updater.PickAsset(armOnly, false) == null, "x64 never takes an ARM64 build");
+        var x64Only = Updater.ParseRelease(ReleaseJson("BeatBorder-Windows-x64.zip"));
+        Check(Updater.PickAsset(x64Only, true)?.Name == "BeatBorder-Windows-x64.zip", "ARM64 falls back to x64");
+        Check(Updater.PickAsset(Updater.ParseRelease(ReleaseJson("BeatBorder-macOS.zip")), false) == null, "no Windows asset");
+        Check(Updater.ChecksumAsset(both, both.Assets[1])?.Name == "BeatBorder-Windows-x64.zip.sha256"
+              && Updater.ChecksumAsset(x64Only, x64Only.Assets[0]) == null, "checksum asset lookup");
+        string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        Check(Updater.Sha256Hex(System.Text.Encoding.ASCII.GetBytes("abc")) == abc, "SHA-256 known vector");
+        Check(Updater.ParseChecksum(abc.ToUpperInvariant() + "  BeatBorder-Windows-x64.zip\n") == abc, "checksum file parses (sha256sum format)");
+        Check(Updater.ParseChecksum("nope") == null && Updater.ParseChecksum("") == null && Updater.ParseChecksum(abc[..63]) == null,
+              "invalid checksum files rejected");
+        string longNotes = new string('x', 4000);
+        Check(Updater.ClipNotes(longNotes).Length == Updater.NotesLimit + 1 && Updater.ClipNotes(longNotes).EndsWith("…") && Updater.NotesLimit == 3500,
+              "release notes clipped at 3500 characters");
+        Check(Updater.PromptText("1.3.0", "  Fixes  ") == "You have 1.3.0.\n\nFixes" && Updater.PromptText("1.3.0", null) == "You have 1.3.0.",
+              "install prompt text");
+    }
+
+    static void TestThemeColors()
+    {
+        var p3 = OKLab.FromDisplayP3(new Vector3(0.5f, 0.4f, 1f));
+        Near(p3.L, 0.626, 0.004, "P3 (0.5, 0.4, 1) OKLab L");
+        Near(p3.A, 0.066, 0.004, "P3 (0.5, 0.4, 1) OKLab a");
+        Near(p3.B, -0.220, 0.004, "P3 (0.5, 0.4, 1) OKLab b");
+        var red = OKLab.FromDisplayP3(new Vector3(1, 0, 0));
+        Check(!red.InGamut && red.GamutMapped().InGamut, "P3 red is outside sRGB and maps into it");
+        var white = ColorMath.ParseColor("p3:1,1,1");
+        Check(white is Vector3 w && ColorMath.ToHex(w) == "#FFFFFF", "p3 white parses to #FFFFFF");
+        Check(ColorMath.ParseColor("p3:1,0") == null && ColorMath.ParseColor("p3:a,b,c") == null && ColorMath.ParseColor(null) == null,
+              "invalid p3 rejected");
+        Check(ColorMath.ParseColor("#ff3cac") is Vector3 h && ColorMath.ToHex(h) == "#FF3CAC", "hex colours still parse");
+        Check(ColorMath.NormalizeColor("p3:0.5,0.4,1") == "p3:0.5,0.4,1" && ColorMath.NormalizeColor("#ff3cac") == "#FF3CAC"
+              && ColorMath.NormalizeColor("bogus") == null, "colour normalisation keeps p3 and uppercases hex");
+
+        var theme = ThemeIO.FromSettings(new SettingsData { CustomA = "p3:0.5,0.4,1", CustomB = "#2b86c5", Hdr = true }, "P3");
+        string json = ThemeIO.ToJson(theme);
+        Check(json.Contains("\"customA\": \"p3:0.5,0.4,1\"") && json.Contains("\"customB\": \"#2B86C5\"") && json.Contains("\"hdr\": true"),
+              "theme writes p3 colours and hdr");
+        var keys = new List<string>();
+        using (var doc = JsonDocument.Parse(json)) keys.AddRange(doc.RootElement.EnumerateObject().Select(p => p.Name));
+        Check(keys.SequenceEqual(keys.OrderBy(k => k, StringComparer.Ordinal)), "theme keys are sorted like the Mac's JSONEncoder: " + string.Join(",", keys));
+        var parsed = ThemeIO.Parse(json);
+        Check(parsed.CustomA == "p3:0.5,0.4,1" && parsed.Hdr == true, "theme p3 + hdr round-trip");
+        string macTheme = "{\"version\":1,\"name\":\"Mac\",\"mode\":\"lumn\",\"colorSource\":\"custom\",\"colorStyle\":\"vibrant\",\"customA\":\"p3:1,0.2,0.6\","
+                          + "\"customB\":\"#2B86C5\",\"intensity\":1,\"thickness\":120,\"sensitivity\":0.5,\"syncOffset\":0,\"equalizer\":true,"
+                          + "\"movingLights\":true,\"reduceFlashing\":false,\"whiteCoverAccents\":false,\"quality\":\"extreme\",\"hdr\":true}";
+        string path = Path.Combine(Settings.Folder, "mac.beatborder.json");
+        File.WriteAllText(path, macTheme);
+        var result = ThemeIO.ImportFile(path);
+        Check(result.Ok && Settings.Current.CustomA == "p3:1,0.2,0.6" && Settings.Current.Hdr && Settings.Current.Mode == AnimationMode.Lumn,
+              "Mac theme with p3 colour imports");
+        Check(ColorMath.ToHex(Settings.CustomAColor) != "#FF3CAC", "imported p3 colour is used (gamut mapped)");
+        File.WriteAllText(path, macTheme.Replace("\"version\":1", "\"version\":2"));
+        var newer = ThemeIO.ImportFile(path);
+        Check(!newer.Ok && newer.Title == "This theme needs a newer BeatBorder", "newer theme version refused with the Mac's message");
+        File.WriteAllText(path, "not json");
+        var broken = ThemeIO.ImportFile(path);
+        Check(!broken.Ok && broken.Title == "Couldn't read that theme", "unreadable theme refused with the Mac's message");
+        Check(ThemeIO.FileName("My/Look") == "My-Look.beatborder.json" && ThemeIO.FileName(" ") == "BeatBorder Theme.beatborder.json", "theme file names");
+        Settings.Update(x => { x.CustomA = "#FF3CAC"; x.Hdr = false; x.Mode = AnimationMode.MusicSync; });
+    }
+
+    static void TestSettingsDefaultsAndUpgrade(string dataDir)
+    {
+        var d = new SettingsData();
+        Check(!d.Hdr && !d.HideStarPrompt && !d.WelcomeShown, "new settings: HDR off, Star prompt shown, welcome pending");
+        var json = JsonSerializer.Serialize(d with { HideStarPrompt = true, Hdr = true }, Settings.Json);
+        Check(json.Contains("\"hideStarPrompt\": true") && json.Contains("\"hdr\": true"), "settings write hideStarPrompt and hdr");
+        var load = typeof(Settings).GetMethod("Load", BindingFlags.NonPublic | BindingFlags.Static);
+        string file = Path.Combine(dataDir, "settings.json");
+        string saved = File.Exists(file) ? File.ReadAllText(file) : "";
+        try
+        {
+            File.WriteAllText(file, "{\"Mode\":\"Lumn\",\"Enabled\":true}");
+            var upgraded = load?.Invoke(null, null) as SettingsData;
+            Check(upgraded != null && upgraded.WelcomeShown, "upgrading from a build without the welcome window skips it");
+            File.WriteAllText(file, "{\"Mode\":\"Lumn\",\"WelcomeShown\":false}");
+            var fresh = load?.Invoke(null, null) as SettingsData;
+            Check(fresh != null && !fresh.WelcomeShown, "an unfinished welcome is shown again");
+        }
+        finally
+        {
+            if (saved.Length > 0) File.WriteAllText(file, saved); else File.Delete(file);
         }
     }
 }

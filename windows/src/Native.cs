@@ -77,6 +77,57 @@ static class Native
     [DllImport("gdi32")]
     public static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
     [DllImport("dwmapi")] public static extern int DwmFlush();
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct UNSIGNED_RATIO { public uint uiNumerator, uiDenominator; }
+
+    /// dwmapi.h's DWM_TIMING_INFO (declared with 1-byte packing).
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct DWM_TIMING_INFO
+    {
+        public uint cbSize;
+        public UNSIGNED_RATIO rateRefresh;
+        public ulong qpcRefreshPeriod;
+        public UNSIGNED_RATIO rateCompose;
+        public ulong qpcVBlank, cRefresh;
+        public uint cDXRefresh;
+        public ulong qpcCompose, cFrame;
+        public uint cDXPresent;
+        public ulong cRefreshFrame, cFrameSubmitted;
+        public uint cDXPresentSubmitted;
+        public ulong cFrameConfirmed;
+        public uint cDXPresentConfirmed;
+        public ulong cRefreshConfirmed;
+        public uint cDXRefreshConfirmed;
+        public ulong cFramesLate;
+        public uint cFramesOutstanding;
+        public ulong cFrameDisplayed, qpcFrameDisplayed, cRefreshFrameDisplayed, cFrameComplete, qpcFrameComplete,
+                     cFramePending, qpcFramePending, cFramesDisplayed, cFramesComplete, cFramesPending, cFramesAvailable,
+                     cFramesDropped, cFramesMissed, cRefreshNextDisplayed, cRefreshNextPresented, cRefreshesDisplayed,
+                     cRefreshesPresented, cRefreshStarted, cPixelsReceived, cPixelsDrawn, cBuffersEmpty;
+    }
+
+    /// Composition timing of the whole desktop (hwnd must be null on Windows 8 and later).
+    [DllImport("dwmapi")] public static extern int DwmGetCompositionTimingInfo(IntPtr hwnd, ref DWM_TIMING_INFO info);
+    [DllImport("dwmapi")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
+
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool SetWindowText(IntPtr h, string text);
+    [DllImport("user32")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    public const uint WM_MOUSEWHEEL = 0x020A, WM_INITDIALOG = 0x0110;
+    public const int WS_EX_NOACTIVATE_STYLE = 0x08000000, WS_EX_TOOLWINDOW_STYLE = 0x00000080, CS_DROPSHADOW = 0x00020000;
+
+    /// Dark title bar for our dark windows (Windows 10 20H1 and later; ignored elsewhere).
+    public static void UseDarkTitleBar(IntPtr hwnd)
+    {
+        try { int on = 1; DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, sizeof(int)); } catch { }
+    }
+
+    /// Windows 11's rounded window corners for a borderless window (no effect on Windows 10).
+    public static void RoundCorners(IntPtr hwnd)
+    {
+        try { int pref = DWMWCP_ROUND; DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int)); } catch { }
+    }
     [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string? name);
 
     // Process list with parent ids (to find a music app's root process).
