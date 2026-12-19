@@ -17,6 +17,7 @@ class GlowGeometry {
     required this.devicePixelRatio,
     this.cornerRadius = 0,
     this.cutout,
+    this.windowAlpha = 1,
   });
 
   /// The whole screen, logical pixels.
@@ -30,6 +31,13 @@ class GlowGeometry {
   /// hanging from the top edge down to the cut-out's bottom (`notch = (left, 0, width, bottom)`),
   /// its lower corners rounded by 0.32 of its height.
   final ui.Rect? cutout;
+
+  /// Opacity of the window the light is shown in (Android draws click-through overlays at 80 %).
+  /// Below 1 the shader scales its output up to make up for it (see glow.frag).
+  final double windowAlpha;
+
+  /// The shader's alpha gain: 1 / [windowAlpha], at most 4x; 1 for an opaque window.
+  double get alphaGain => windowAlpha >= 1 || windowAlpha <= 0 ? 1 : math.min(1 / windowAlpha, 4);
 
   double get widthPx => size.width * devicePixelRatio;
   double get heightPx => size.height * devicePixelRatio;
@@ -48,21 +56,23 @@ class GlowGeometry {
       other.size == size &&
       other.devicePixelRatio == devicePixelRatio &&
       other.cornerRadius == cornerRadius &&
-      other.cutout == cutout;
+      other.cutout == cutout &&
+      other.windowAlpha == windowAlpha;
 
   @override
-  int get hashCode => Object.hash(size, devicePixelRatio, cornerRadius, cutout);
+  int get hashCode => Object.hash(size, devicePixelRatio, cornerRadius, cutout, windowAlpha);
 }
 
 /// glow.frag's float uniforms, in declaration order.
 abstract final class GlowUniforms {
   static const size = 0, origin = 2, thickness = 4, corner = 5, intensity = 6, phase = 7, clock = 8, pulse = 9;
   static const level = 10, travel = 11, frameIndex = 12, streaks = 13, accent = 14, quality = 15, notch = 16;
-  static const bands = 20, drop = 44, eqAmount = 45, proportional = 46, mode = 47;
-  static const count = 48;
+  static const bands = 20, drop = 44, eqAmount = 45, proportional = 46, mode = 47, alphaGain = 48;
+  static const count = 49;
 
   /// Packs [f] for a screen of [widthPx] x [heightPx] pixels. [scale] turns the frame's logical
   /// thickness into pixels (the device pixel ratio); [cornerPx] and [notch] are in pixels.
+  /// [alphaGain] makes up for a translucent window (1: the Mac's output).
   static Float32List pack(
     LightFrame f, {
     required double widthPx,
@@ -73,6 +83,7 @@ abstract final class GlowUniforms {
     int frameIndex = 0,
     double originX = 0,
     double originY = 0,
+    double alphaGain = 1,
   }) {
     final u = Float32List(count);
     u[size] = widthPx;
@@ -103,6 +114,7 @@ abstract final class GlowUniforms {
     u[eqAmount] = f.eqAmount;
     u[proportional] = f.proportionalAlbumColor ? 1 : 0;
     u[mode] = f.shaderMode;
+    u[GlowUniforms.alphaGain] = alphaGain;
     return u;
   }
 
@@ -200,7 +212,8 @@ class GlowRenderer {
         scale: s,
         cornerPx: g.cornerRadius * s,
         notch: notch,
-        frameIndex: frameIndex ?? _drawn);
+        frameIndex: frameIndex ?? _drawn,
+        alphaGain: g.alphaGain);
     for (var i = 0; i < u.length; i++) {
       _shader.setFloat(i, u[i]);
     }
