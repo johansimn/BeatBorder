@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppIcon.swift's tile gradient (#1D1630 at the tile's top, #07060B at its bottom), positioned to
+     line up with the tile inside ic_launcher_foreground (the tile spans 13.5...94.5 dp of the layer). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="13.5" android:endX="54" android:endY="94.5"
+                android:startColor="#FF1D1630" android:endColor="#FF07060B" android:tileMode="clamp" />
+        </aapt:attr>
+    </path>
+</vector>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer: AppIcon.menuBarImage(on: true), scaled into the 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M 39.60,34.20 H 68.40 A 10.80,10.80 0 0 1 79.20,45.00 V 63.00 A 10.80,10.80 0 0 1 68.40,73.80 H 39.60 A 10.80,10.80 0 0 1 28.80,63.00 V 45.00 A 10.80,10.80 0 0 1 39.60,34.20 Z" android:strokeColor="#FF000000" android:strokeWidth="7.92" />
+    <path android:pathData="M 42.48,43.56 H 65.52 A 4.32,4.32 0 0 1 69.84,47.88 V 60.12 A 4.32,4.32 0 0 1 65.52,64.44 H 42.48 A 4.32,4.32 0 0 1 38.16,60.12 V 47.88 A 4.32,4.32 0 0 1 42.48,43.56 Z" android:strokeColor="#8C000000" android:strokeWidth="2.88" />
+</vector>

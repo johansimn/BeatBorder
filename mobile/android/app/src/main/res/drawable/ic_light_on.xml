@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppIcon.menuBarImage(on: true): a lit screen outline with an inner glow line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="18" android:viewportHeight="18">
+    <path android:pathData="M5,3.5 H13 A3,3 0 0 1 16,6.5 V11.5 A3,3 0 0 1 13,14.5 H5 A3,3 0 0 1 2,11.5 V6.5 A3,3 0 0 1 5,3.5 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" />
+    <path android:pathData="M5.8,6.1 H12.2 A1.2,1.2 0 0 1 13.4,7.3 V10.7 A1.2,1.2 0 0 1 12.2,11.9 H5.8 A1.2,1.2 0 0 1 4.6,10.7 V7.3 A1.2,1.2 0 0 1 5.8,6.1 Z" android:strokeColor="#8CFFFFFF" android:strokeWidth="0.8" />
+</vector>
