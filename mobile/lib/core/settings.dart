@@ -315,11 +315,27 @@ class JsonKeyValueStore extends MemoryKeyValueStore {
 /// Persisted settings, `Settings.swift` key for key. Every change refreshes [render] and notifies
 /// listeners (`Settings.didChange`).
 class Settings {
-  Settings(this.store) {
+  /// [overrides] replaces some of the Mac's registered defaults on this platform (see
+  /// [phoneDefaults]); stored values always win, so saved settings and themes carry over unchanged.
+  Settings(this.store, {this.overrides = const {}}) {
     _refreshRender();
   }
 
   final KeyValueStore store;
+  final Map<String, Object> overrides;
+
+  /// Default Width on phones, in the Mac's points (the setting's units and 20...500 range are the
+  /// Mac's). Chosen so the rim covers the same share of a phone screen as the Mac's 60 pt does on
+  /// a Mac: a band of width w around a W x H screen covers 1 - (W - 2w)(H - 2w) / (W H). At 60 pt
+  /// that is 19.7 % of a 13" MacBook Air (1470 x 956 pt), 19.2 % of a 14" MacBook Pro (1512 x 982),
+  /// 17.1 % of a 15" Air (1710 x 1112) and 16.9 % of a 16" Pro (1728 x 1117): 18.2 % on average.
+  /// The same 18.2 % takes 25.5 pt on a 393 x 852 iPhone, 26.2 pt on a 402 x 874 iPhone Pro,
+  /// 27.0 pt on a 412 x 923 Pixel 9, 23.4 pt on a 360 x 780 Galaxy S25 and 28.6-29.4 pt on the
+  /// largest phones; 26 pt sits in the middle of that.
+  static const double phoneDefaultThickness = 26.0;
+
+  /// The registered defaults that differ on Android and iOS.
+  static const Map<String, Object> phoneDefaults = {'thickness': phoneDefaultThickness};
 
   /// The defaults registered on the Mac (`register(defaults:)`).
   static final Map<String, Object> registeredDefaults = {
@@ -398,7 +414,7 @@ class Settings {
   /// natively): refresh [render] and notify listeners, as a change made here would.
   void storeChanged() => _changed();
 
-  Object? _value(String key) => store.read(key) ?? registeredDefaults[key];
+  Object? _value(String key) => store.read(key) ?? overrides[key] ?? registeredDefaults[key];
 
   /// `UserDefaults.bool(forKey:)`.
   bool _bool(String key) {

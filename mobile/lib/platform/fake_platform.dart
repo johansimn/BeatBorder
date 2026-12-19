@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../core/settings.dart';
 import 'beatborder_platform.dart';
 import 'models.dart';
 
@@ -20,7 +21,7 @@ const Map<String, Object> beatBorderSettingDefaults = {
   'colorStyle': 'vibrant',
   'whiteCoverAccents': false,
   'intensity': 0.85,
-  'thickness': 60.0,
+  'thickness': Settings.phoneDefaultThickness,
   'sensitivity': 0.6,
   'displays': 'all',
   'hdr': false,
