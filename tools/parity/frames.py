@@ -104,6 +104,34 @@ def frames(width: int, height: int):
         f.update(over)
         f["name"] = name
         out.append(f)
+    out += phone_frames(base)
+    return out
+
+
+# Phone-shaped frames: portrait screens with rounded display corners and a camera cut-out (the
+# shader's notch: a box hanging from the top edge down to the cut-out's bottom). Only renderers
+# that draw corners and cut-outs take part ("ports"; compare.py skips the others): the Flutter
+# port. Sizes in pixels; "scale" is the device pixel ratio (thickness is in points/dp).
+ANDROID = dict(width=1080, height=2400, scale=2.625, corner=120, notch=[505, 0, 70, 100])   # punch-hole
+IPHONE = dict(width=1170, height=2532, scale=3.0, corner=141, notch=[271, 0, 628, 99])      # notch
+
+
+def phone_frames(base):
+    cases = [
+        ("phone-neon", ANDROID, dict(mode="musicSync", pulse=0.5, level=0.6, accent=0.4, eqAmount=1.0, eq=EQ)),
+        ("phone-neon-q1", IPHONE, dict(mode="musicSync", quality=1, pulse=0.3, travel=0.05)),
+        ("phone-lumn", IPHONE, dict(mode="lumn", pulse=0.6, level=0.5, travel=0.12, lut=ring(LUMN, hold=0.8))),
+        ("phone-constellation", ANDROID, dict(mode="constellation", pulse=0.7, level=0.5, accent=0.5, clock=18.3,
+                                              travel=0.02)),
+    ]
+    out = []
+    for name, screen, over in cases:
+        f = dict(base)
+        f.update(screen)
+        f.update(over)
+        f["name"] = name
+        f["ports"] = ["flutter"]
+        out.append(f)
     return out
 
 

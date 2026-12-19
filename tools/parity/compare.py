@@ -87,12 +87,23 @@ def main(argv):
         return 2
     root, ports = args[0], args[1:]
     names = sorted(n[:-4] for n in os.listdir(os.path.join(root, "mac")) if n.endswith(".png"))
+    # Frames limited to some ports (e.g. phone screens with corners and a cut-out) are skipped for
+    # the others.
+    only = {}
+    specs = os.path.join(root, "frames.json")
+    if os.path.exists(specs):
+        import json
+        with open(specs) as fh:
+            only = {f["name"]: f["ports"] for f in json.load(fh)["frames"] if "ports" in f}
     failed = False
     print(f"{'frame':22s} " + " ".join(f"{p + ' mean/p99/%>8/max':>30s}" for p in ports))
     for name in names:
         mac = load(os.path.join(root, "mac", name + ".png"))
         cells = []
         for p in ports:
+            if name in only and p not in only[name]:
+                cells.append(f"{'n/a':>30s}")
+                continue
             path = os.path.join(root, p, name + ".png")
             if not os.path.exists(path):
                 cells.append(f"{'missing':>30s}")
