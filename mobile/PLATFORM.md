@@ -32,17 +32,14 @@ in tests.
 | `info().role` | `ui` or `overlay` | `app` |
 | `capabilities.inAppGlow` | false | true |
 
-**The lead must add the overlay entry point to `lib/main.dart`:**
+The overlay entry point is in `lib/main.dart`:
 
 ```dart
 @pragma('vm:entry-point')
-void overlayMain() { /* runApp(the renderer) — transparent background, no UI */ }
+void overlayMain() => runLightOverlay();   // lib/app/app.dart: the light alone, transparent elsewhere
 ```
 
-Android starts it by name in the main library. Until it exists, the overlay window stays empty.
-`lib/platform/overlay_placeholder.dart` is a stand-in (a hue-cycling test border that follows the
-screen's corners, rings each cut-out, and shows PCM arrival) plus a channel harness `main()`:
-`flutter run -t lib/platform/overlay_placeholder.dart`. Replace it with the real renderer.
+Android starts it by name in the main library.
 
 On Android the overlay engine is the brain while the light is on (it receives PCM, now playing,
 display and environment like the UI engine); both engines read and write the same native settings

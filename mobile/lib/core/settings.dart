@@ -394,6 +394,10 @@ class Settings {
     _changes.add(null);
   }
 
+  /// Someone else wrote to [store] (another engine, a Quick Settings tile, a theme applied
+  /// natively): refresh [render] and notify listeners, as a change made here would.
+  void storeChanged() => _changed();
+
   Object? _value(String key) => store.read(key) ?? registeredDefaults[key];
 
   /// `UserDefaults.bool(forKey:)`.

@@ -44,6 +44,7 @@ uniform float uDrop;       // burst after a breakdown, 0..1
 uniform float uEqAmount;   // how strongly the spectrum shapes the rim, 0..1
 uniform float uProportional;
 uniform float uMode;       // 0 = neon rim, 1 = Lumn ambient wash, 2 = Constellation
+uniform float uAlphaGain;  // 1 / the window's opacity (Android overlays: 1 / 0.8); 1 = the Mac's output
 uniform sampler2D uLut;    // 256x2: palette ring, high bytes then low bytes
 uniform sampler2D uHash;   // 512x256: PCG hash of star cells
 
@@ -406,7 +407,20 @@ vec4 glow(vec2 px) {
     return vec4(rgb, a);
 }
 
+// A window drawn at less than full opacity (Android caps click-through overlays at 80 %) shows
+// alpha * colour. Scale the premultiplied pixel back up so the light composites as the Mac's does;
+// where that would pass full opacity (the brightest core of the tube) alpha stops at 1 and the
+// colour is scaled down evenly, keeping its hue. With a gain of 1 nothing changes.
+vec4 windowCompensated(vec4 c) {
+    if (uAlphaGain <= 1.0) { return c; }
+    float a = min(c.a * uAlphaGain, 1.0);
+    vec3 rgb = c.rgb * uAlphaGain;
+    float m = max(max(rgb.r, rgb.g), rgb.b);
+    if (m > a) { rgb *= a / m; }
+    return vec4(rgb, a);
+}
+
 void main() {
     // One return in main(): Flutter warns about samplers with several (see flutter#190809).
-    fragColor = glow(FlutterFragCoord().xy + uOrigin);
+    fragColor = windowCompensated(glow(FlutterFragCoord().xy + uOrigin));
 }
