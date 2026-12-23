@@ -22,7 +22,7 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(out, rgb)
 
     def test_panel_render_has_dark_centre_and_lit_edges(self):
-        rgb = preview.render_panel(220, 140, AnimationMode.LUMN,
+        rgb = preview.render_panel(220, 140, AnimationMode.TIDE,
                                    [hex_rgb(0xFF0000), hex_rgb(0x0000FF)])
         self.assertEqual(len(rgb), 220 * 140 * 3)
         def pixel(x, y):

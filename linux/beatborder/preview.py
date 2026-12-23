@@ -1,4 +1,4 @@
-"""Offline preview rendering: album colours, Lumn/neon rims and a contact sheet.
+"""Offline preview rendering: album colours, Tide/neon rims and a contact sheet.
 
 This uses only the pure core, so it runs on macOS/Linux/CI without an X server. The launcher's
 ``preview`` command writes a PNG that documents the Linux port's look (same palettes, shader
@@ -126,12 +126,12 @@ def _blend_premultiplied(dst: bytearray, w: int, h: int, x0: int, y0: int, sw: i
 
 
 def _frame_for(mode: str, colors: Sequence[RGB], pulse: float = 0.35) -> Tuple[LightFrame, List[OKLab]]:
-    lumn = mode == AnimationMode.LUMN
+    tide = mode == AnimationMode.TIDE
     constellation = mode == AnimationMode.CONSTELLATION
-    neon = not lumn and not constellation
-    if lumn:
+    neon = not tide and not constellation
+    if tide:
         labs = [OKLab.from_srgb(c) for c in colors[:2]]
-        lut = LightEngine.lumn_ring(labs)
+        lut = LightEngine.tide_ring(labs)
     else:
         lut = LightEngine._ring_colors(colors)
         if not colors:
@@ -145,13 +145,13 @@ def _frame_for(mode: str, colors: Sequence[RGB], pulse: float = 0.35) -> Tuple[L
         pulse=pulse,
         level=0.45,
         travel=0.16,
-        accent=0.25 if not lumn else 0.0,
+        accent=0.25 if not tide else 0.0,
         streaks=1.0 if neon else 0.0,
         drop=0.0,
         eq_amount=0.75 if neon else 0.0,
         eq=[0.25 + 0.55 * abs(math.sin(i * 0.7)) for i in range(24)],
         quality=Quality.level(Quality.NORMAL),
-        lumn=lumn,
+        tide=tide,
         constellation=constellation,
     )
     return f, lut
@@ -174,14 +174,14 @@ def render_panel(width: int, height: int, mode: str, colors: Sequence[RGB],
 
 
 def render_contact_sheet(path: str) -> Tuple[int, int]:
-    """Write the 2x2 Linux look preview sheet (Lumn, Music Sync, Flow, Calm + palette swatches)."""
+    """Write the 2x2 Linux look preview sheet (Tide, Music Sync, Flow, Calm + palette swatches)."""
     panel_w, panel_h = 640, 400
     gap = 16
     sheet_w = panel_w * 2 + gap * 3
     sheet_h = panel_h * 2 + gap * 3 + 74
     sheet = bytearray([14, 15, 21] * (sheet_w * sheet_h))
     panels = [
-        ("LUMN - TRUE MATCH - 60/40", AnimationMode.LUMN, [hex_rgb(0x6C3948), hex_rgb(0xE80012)]),
+        ("TIDE - TRUE MATCH - 60/40", AnimationMode.TIDE, [hex_rgb(0x6C3948), hex_rgb(0xE80012)]),
         ("MUSIC SYNC - SUNSET - VIBRANT", AnimationMode.MUSIC_SYNC, ColorSource.preset(ColorSource.SUNSET)),
         ("FLOW - OCEAN", AnimationMode.FLOW, ColorSource.preset(ColorSource.OCEAN)),
         ("CALM - AURORA", AnimationMode.IDLE, ColorSource.preset(ColorSource.AURORA)),

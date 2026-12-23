@@ -2,13 +2,13 @@ import AppKit
 
 /// How the rim light moves.
 enum AnimationMode: String, CaseIterable {
-    case musicSync, constellation, lumn, flow, idle, still
+    case musicSync, constellation, tide, flow, idle, still
 
     var title: String {
         switch self {
         case .musicSync: return "Music Sync"
         case .constellation: return "Constellation"
-        case .lumn: return "Lumn"
+        case .tide: return "Tide"
         case .flow: return "Flow"
         case .idle: return "Calm"
         case .still: return "Still"
@@ -19,7 +19,7 @@ enum AnimationMode: String, CaseIterable {
         switch self {
         case .musicSync: return "Pulses with the beat of what's playing"
         case .constellation: return "Stars link and twinkle around the rim with the beat"
-        case .lumn: return "Wide, soft album-color wash that swells to the beat"
+        case .tide: return "Wide, soft album-color wash that swells to the beat"
         case .flow: return "Colors drift around the screen"
         case .idle: return "Slow, gentle breathing"
         case .still: return "A steady glow"
@@ -27,14 +27,14 @@ enum AnimationMode: String, CaseIterable {
     }
 
     /// Modes that listen to the music for beats (and need audio access).
-    var needsBeat: Bool { self == .musicSync || self == .constellation || self == .lumn }
+    var needsBeat: Bool { self == .musicSync || self == .constellation || self == .tide }
 
     /// Laps per second of the travelling lights.
     var travelSpeed: Double {
         switch self {
         case .musicSync: return 0.045
         case .constellation: return 0.075
-        case .lumn: return 0.40
+        case .tide: return 0.40
         case .flow: return 0.07
         case .idle: return 0.02
         case .still: return 0
@@ -46,7 +46,7 @@ enum AnimationMode: String, CaseIterable {
         switch self {
         case .musicSync: return 0.035
         case .constellation: return 0.018
-        case .lumn: return 0.47
+        case .tide: return 0.47
         case .flow: return 0.06
         case .idle: return 0.012
         case .still: return 0

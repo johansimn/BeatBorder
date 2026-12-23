@@ -132,7 +132,7 @@ class BeatBorderController:
 
     def _update_palette(self) -> None:
         s = self.store.current
-        if s.mode == AnimationMode.LUMN:
+        if s.mode == AnimationMode.TIDE:
             if s.colorSource == ColorSource.ALBUM:
                 regions = self._album_regions()
                 if regions:
@@ -163,7 +163,7 @@ class BeatBorderController:
     def status_text(self) -> str:
         s = self.store.current
         if not AnimationMode.needs_beat(s.mode):
-            return "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
+            return "Beat Sync: off (choose Music Sync, Constellation or Tide)"
         if not s.enabled:
             return "Beat Sync: off"
         return self.audio.status

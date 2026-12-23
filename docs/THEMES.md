@@ -45,7 +45,7 @@ Start with [`themes/constellation-ice.beatborder.json`](themes/constellation-ice
 |---|---|---|
 | `version` | `1` | Required. |
 | `name` | string | Shown only as the suggested export filename. |
-| `mode` | `musicSync`, `constellation`, `lumn`, `flow`, `idle`, `still` | Animation mode. |
+| `mode` | `musicSync`, `constellation`, `tide`, `flow`, `idle`, `still` | Animation mode. |
 | `colorSource` | `album`, `custom`, `sunset`, `ocean`, `neon`, `aurora`, `mono`, `trueWhite`, `trueBlack` | Use `custom` for `customA` / `customB`. |
 | `colorStyle` | `trueMatch`, `vibrant`, `trueNeutrals` | Album color matching style. |
 | `intensity` | `0.2`–`1.5` | Overall glow; clamped on import. |

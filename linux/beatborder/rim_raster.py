@@ -40,14 +40,14 @@ def _build_curves():
     return alpha, gain, l_alpha, l_gain
 
 
-_ALPHA_CURVE, _GAIN_CURVE, _LUMN_ALPHA_CURVE, _LUMN_GAIN_CURVE = _build_curves()
+_ALPHA_CURVE, _GAIN_CURVE, _TIDE_ALPHA_CURVE, _TIDE_GAIN_CURVE = _build_curves()
 if _np is not None:
     _ALPHA_CURVE_NP = _np.asarray(_ALPHA_CURVE, dtype=_np.uint8)
     _GAIN_CURVE_NP = _np.asarray(_GAIN_CURVE, dtype=_np.float32)
-    _LUMN_ALPHA_CURVE_NP = _np.asarray(_LUMN_ALPHA_CURVE, dtype=_np.uint8)
-    _LUMN_GAIN_CURVE_NP = _np.asarray(_LUMN_GAIN_CURVE, dtype=_np.float32)
+    _TIDE_ALPHA_CURVE_NP = _np.asarray(_TIDE_ALPHA_CURVE, dtype=_np.uint8)
+    _TIDE_GAIN_CURVE_NP = _np.asarray(_TIDE_GAIN_CURVE, dtype=_np.float32)
 else:  # pragma: no cover - exercised when numpy is absent
-    _ALPHA_CURVE_NP = _GAIN_CURVE_NP = _LUMN_ALPHA_CURVE_NP = _LUMN_GAIN_CURVE_NP = None
+    _ALPHA_CURVE_NP = _GAIN_CURVE_NP = _TIDE_ALPHA_CURVE_NP = _TIDE_GAIN_CURVE_NP = None
 
 _TAU = math.pi * 2.0
 
@@ -115,13 +115,13 @@ class RimRaster:
         self.H = max(int(height), 4)
         self.laid_out_thickness = thickness_points
         self.mode = mode
-        self.lumn = mode == AnimationMode.LUMN
+        self.tide = mode == AnimationMode.TIDE
         self.constellation = mode == AnimationMode.CONSTELLATION
-        # Lumn's ambient wash is 1.5x thicker than the neon rim, swells up to 1.43x on beats and
+        # Tide's ambient wash is 1.5x thicker than the neon rim, swells up to 1.43x on beats and
         # fades by 1.42x its swelled reach. Constellation is 1.25x thicker (matching Overlay) and
         # its reach/cut is 1.55x thickness. Strips cover the full worst case.
-        self.thickness0 = thickness_points * scale * (1.5 if self.lumn else (1.25 if self.constellation else 1.0))
-        depth_factor = (1.42 * 1.43) if self.lumn else ((1.55 * 1.55) if self.constellation else (1.55 * 1.35))
+        self.thickness0 = thickness_points * scale * (1.5 if self.tide else (1.25 if self.constellation else 1.0))
+        depth_factor = (1.42 * 1.43) if self.tide else ((1.55 * 1.55) if self.constellation else (1.55 * 1.35))
         self.depth = int(max(1, min(math.ceil(self.thickness0 * depth_factor) + 2, min(self.W, self.H) // 2)))
         self.perimeter = 2 * (self.W + self.H)
         self.strips: List[Tuple[int, int, int, int]] = [
@@ -236,7 +236,7 @@ class RimRaster:
     def _prepare_rows(self, f: LightFrame) -> None:
         q = f.quality
         self._max_row = 0
-        if f.lumn:
+        if f.tide:
             th = max(self.thickness0 * (1 + 0.26 * f.pulse + 0.05 * f.level + 0.12 * f.drop), 1.0)
             cut_at = th * 1.42
             for k in range(self.depth + 1):
@@ -290,7 +290,7 @@ class RimRaster:
         if not lut:
             return
         per = self.perimeter
-        if f.lumn:
+        if f.tide:
             intensity_l = f.intensity
             beat_drive = intensity_l * (0.62 + 0.95 * f.pulse + 0.16 * f.level + 0.25 * f.drop) * 1.90 * CURVE_SCALE
             for i in range(per):
@@ -369,8 +369,8 @@ class RimRaster:
         cr, cg, cb = self._col_r, self._col_g, self._col_b
         p_idx = self._p_index[strip]
         r_idx = self._row_index[strip]
-        a_curve = _LUMN_ALPHA_CURVE if self.lumn else _ALPHA_CURVE
-        g_curve = _LUMN_GAIN_CURVE if self.lumn else _GAIN_CURVE
+        a_curve = _TIDE_ALPHA_CURVE if self.tide else _ALPHA_CURVE
+        g_curve = _TIDE_GAIN_CURVE if self.tide else _GAIN_CURVE
         for j in range(height):
             base = j * width
             for i in range(width):
@@ -416,8 +416,8 @@ class RimRaster:
         ra = r[idx]
         g = (tube[ra] * k_tube[pa] + near[ra] * k_near[pa] + haze[ra]) * drive[pa]
         gi = _np.clip(g.astype(_np.int32), 0, CURVE_SIZE - 1)
-        a_curve = _LUMN_ALPHA_CURVE_NP if self.lumn else _ALPHA_CURVE_NP
-        g_curve = _LUMN_GAIN_CURVE_NP if self.lumn else _GAIN_CURVE_NP
+        a_curve = _TIDE_ALPHA_CURVE_NP if self.tide else _ALPHA_CURVE_NP
+        g_curve = _TIDE_GAIN_CURVE_NP if self.tide else _GAIN_CURVE_NP
         alpha = a_curve[gi]
         gain = g_curve[gi]
         red = _np.minimum((cr[pa] * gain + 0.5).astype(_np.int32), alpha)

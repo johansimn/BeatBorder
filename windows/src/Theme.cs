@@ -45,7 +45,7 @@ public static class ThemeIO
     {
         AnimationMode.MusicSync => "musicSync",
         AnimationMode.Constellation => "constellation",
-        AnimationMode.Lumn => "lumn",
+        AnimationMode.Tide => "tide",
         AnimationMode.Flow => "flow",
         AnimationMode.Idle => "idle",
         _ => "still",
@@ -55,7 +55,7 @@ public static class ThemeIO
     {
         "musicsync" or "music_sync" => AnimationMode.MusicSync,
         "constellation" => AnimationMode.Constellation,
-        "lumn" => AnimationMode.Lumn,
+        "tide" => AnimationMode.Tide,
         "flow" => AnimationMode.Flow,
         "idle" or "calm" => AnimationMode.Idle,
         "still" => AnimationMode.Still,

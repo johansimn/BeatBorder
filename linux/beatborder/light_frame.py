@@ -25,7 +25,7 @@ class LightFrame:
     eq_amount: float = 0.0
     eq: List[float] = field(default_factory=lambda: [0.0] * 24)
     quality: int = 1
-    lumn: bool = False
+    tide: bool = False
     constellation: bool = False
 
     def clone(self) -> "LightFrame":

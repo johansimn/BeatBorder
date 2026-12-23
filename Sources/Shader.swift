@@ -34,7 +34,7 @@ struct Uniforms {
     float  drop;        // burst after a breakdown, 0..1
     float  eqAmount;    // how strongly the spectrum shapes the rim, 0..1
     float  proportionalAlbumColor;
-    float  mode;         // 0 = neon rim, 1 = Lumn ambient wash, 2 = Constellation
+    float  mode;         // 0 = neon rim, 1 = Tide ambient wash, 2 = Constellation
 };
 
 struct VOut {
@@ -160,14 +160,14 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
 
     // Beats swell the border outward and trigger a travelling pulse wave along the rim.
     float th = max(u.thickness * (1.0 + 0.32 * u.pulse + 0.07 * u.level + 0.14 * u.drop), 1.0);
-    bool lumn = abs(u.mode - 1.0) < 0.5;
+    bool tide = abs(u.mode - 1.0) < 0.5;
     bool constellation = u.mode > 1.5;
-    // Lumn has its own softer swell. Use one reach (not the neon `th` multiplied by another swell),
+    // Tide has its own softer swell. Use one reach (not the neon `th` multiplied by another swell),
     // and size the early exit to that reach so the strips never clip the wash.
     float thr = max(u.thickness * (1.0 + 0.26 * u.pulse + 0.05 * u.level + 0.12 * u.drop), 1.0);
     if (constellation) {
         if (d > th * 1.55) { return float4(0.0); }
-    } else if (lumn) {
+    } else if (tide) {
         if (d > thr * 1.42) { return float4(0.0); }
     } else if (d > th * 1.35) {
         return float4(0.0);   // the strips are sized to this reach
@@ -175,7 +175,7 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
 
     float ph = fract(u.phase);
     float tr = fract(u.travel);
-    float pos = rimPosition(px, u.size, (lumn ? thr : th) * 0.6);
+    float pos = rimPosition(px, u.size, (tide ? thr : th) * 0.6);
 
     // Base band: the palette ring around the rim, slowly rotating.
     float3 col = paletteAt(lut, pos + ph);
@@ -293,13 +293,13 @@ fragment float4 glow_fragment(VOut in [[stage_in]], constant Uniforms& u [[buffe
         return float4(rgb, a);
     }
 
-    // Lumn: a wide, soft ambient wash. The CPU builds a two-colour (60% / 40%) OKLab palette ring.
+    // Tide: a wide, soft ambient wash. The CPU builds a two-colour (60% / 40%) OKLab palette ring.
     // A thin coloured rim stays lit all the way round, while a brighter, thicker wash chases
     // counterclockwise inside it: three broad lobes (plus a faster six-lobe ripple) sweep around
     // the rim, opening a flat full-colour plateau and wide halo where they pass and letting the
     // wash thin out between them. Beats swell reach and drive brightness; colours migrate with
     // the ring (u.phase) slightly faster than the lobes (u.travel).
-    if (lumn) {
+    if (tide) {
         float x = d / thr;
         float cut = 1.0 - smoothstep(0.86, 1.42, x);
         float thin = exp(-d / (thr * 0.018));

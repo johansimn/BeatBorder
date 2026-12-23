@@ -142,9 +142,9 @@ def build_menu(s: SettingsData, *, track_title: str = "", track_artist: str = ""
         _item(DisplayScope.title(d), "settings.set", ("displays", d), checked=s.displays == d)
         for d in DisplayScope.ALL
     ]))
-    neon = s.mode not in (AnimationMode.LUMN, AnimationMode.CONSTELLATION)
+    neon = s.mode not in (AnimationMode.TIDE, AnimationMode.CONSTELLATION)
     more.append(_item("Moving Lights", "settings.toggle", "movingLights",
-                      checked=s.movingLights, enabled=s.mode != AnimationMode.LUMN))
+                      checked=s.movingLights, enabled=s.mode != AnimationMode.TIDE))
     more.append(_item("Equalizer Edges", "settings.toggle", "equalizer",
                       checked=s.equalizer, enabled=neon))
     more.append(_item("Reduce Flashing", "settings.toggle", "reduceFlashing", checked=s.reduceFlashing))
@@ -165,7 +165,7 @@ def build_menu(s: SettingsData, *, track_title: str = "", track_artist: str = ""
 
     entries.append(MenuEntry(separator=True))
     if not AnimationMode.needs_beat(s.mode):
-        status_text = "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
+        status_text = "Beat Sync: off (choose Music Sync, Constellation or Tide)"
     elif not s.enabled:
         status_text = "Beat Sync: off"
     else:

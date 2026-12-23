@@ -44,22 +44,22 @@ class SettingsParityTests(unittest.TestCase):
 
     def test_animation_metadata_matches_swift_and_csharp(self):
         self.assertEqual([AnimationMode.title(m) for m in AnimationMode.ALL],
-                         ["Music Sync", "Constellation", "Lumn", "Flow", "Calm", "Still"])
+                         ["Music Sync", "Constellation", "Tide", "Flow", "Calm", "Still"])
         self.assertEqual(AnimationMode.subtitle(AnimationMode.MUSIC_SYNC), "Pulses with the beat of what's playing")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.CONSTELLATION), "Stars link and twinkle around the rim with the beat")
-        self.assertEqual(AnimationMode.subtitle(AnimationMode.LUMN), "Wide, soft album-color wash that swells to the beat")
+        self.assertEqual(AnimationMode.subtitle(AnimationMode.TIDE), "Wide, soft album-color wash that swells to the beat")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.FLOW), "Colors drift around the screen")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.IDLE), "Slow, gentle breathing")
         self.assertEqual(AnimationMode.subtitle(AnimationMode.STILL), "A steady glow")
         self.assertTrue(AnimationMode.needs_beat(AnimationMode.MUSIC_SYNC))
         self.assertTrue(AnimationMode.needs_beat(AnimationMode.CONSTELLATION))
-        self.assertTrue(AnimationMode.needs_beat(AnimationMode.LUMN))
+        self.assertTrue(AnimationMode.needs_beat(AnimationMode.TIDE))
         self.assertEqual(AnimationMode.travel_speed(AnimationMode.CONSTELLATION), 0.075)
         self.assertEqual(AnimationMode.flow_speed(AnimationMode.CONSTELLATION), 0.018)
         for m in (AnimationMode.FLOW, AnimationMode.IDLE, AnimationMode.STILL):
             self.assertFalse(AnimationMode.needs_beat(m))
-        self.assertEqual(AnimationMode.travel_speed(AnimationMode.LUMN), 0.40)
-        self.assertEqual(AnimationMode.flow_speed(AnimationMode.LUMN), 0.47)
+        self.assertEqual(AnimationMode.travel_speed(AnimationMode.TIDE), 0.40)
+        self.assertEqual(AnimationMode.flow_speed(AnimationMode.TIDE), 0.47)
         self.assertEqual(AnimationMode.travel_speed(AnimationMode.MUSIC_SYNC), 0.045)
         self.assertEqual(AnimationMode.flow_speed(AnimationMode.MUSIC_SYNC), 0.035)
 
@@ -104,29 +104,29 @@ class SettingsParityTests(unittest.TestCase):
             store = SettingsStore(path)
             seen = []
             store.add_listener(lambda s: seen.append(s.mode))
-            store.update(mode=AnimationMode.LUMN, intensity=9.0, thickness=1.0, sensitivity=-3.0,
+            store.update(mode=AnimationMode.TIDE, intensity=9.0, thickness=1.0, sensitivity=-3.0,
                          syncOffset=999.0, colorStyle="bogus")
             s = store.current
-            self.assertEqual(s.mode, AnimationMode.LUMN)
+            self.assertEqual(s.mode, AnimationMode.TIDE)
             self.assertEqual(s.intensity, 1.5)
             self.assertEqual(s.thickness, 20.0)
             self.assertEqual(s.sensitivity, 0.0)
             self.assertEqual(s.syncOffset, 300.0)
             self.assertEqual(s.colorStyle, ColorStyle.VIBRANT)
-            self.assertEqual(seen, [AnimationMode.LUMN])
+            self.assertEqual(seen, [AnimationMode.TIDE])
             # Reload from disk.
             reloaded = SettingsStore(path).current
-            self.assertEqual(reloaded.mode, AnimationMode.LUMN)
+            self.assertEqual(reloaded.mode, AnimationMode.TIDE)
             self.assertEqual(reloaded.intensity, 1.5)
             # Windows PascalCase settings.json migration.
             win = os.path.join(tmp, "win.json")
             with open(win, "w", encoding="utf-8") as f:
-                json.dump({"Enabled": False, "Mode": "Lumn", "ColorStyle": "TrueMatch",
+                json.dump({"Enabled": False, "Mode": "Tide", "ColorStyle": "TrueMatch",
                            "Thickness": 120.0, "SyncOffset": 200.0, "WhiteCoverAccents": True,
                            "Intensity": 0.4, "Sensitivity": 0.3}, f)
             migrated = SettingsStore(win).current
             self.assertFalse(migrated.enabled)
-            self.assertEqual(migrated.mode, AnimationMode.LUMN)
+            self.assertEqual(migrated.mode, AnimationMode.TIDE)
             self.assertEqual(migrated.colorStyle, ColorStyle.TRUE_MATCH)
             self.assertEqual(migrated.thickness, 120.0)
             self.assertEqual(migrated.syncOffset, 200.0)
@@ -145,7 +145,7 @@ class SettingsParityTests(unittest.TestCase):
 
 class MenuParityTests(unittest.TestCase):
     def test_menu_structure_matches_windows_tray(self):
-        s = SettingsData(quality=Quality.EXTREME, mode=AnimationMode.LUMN, enabled=True)
+        s = SettingsData(quality=Quality.EXTREME, mode=AnimationMode.TIDE, enabled=True)
         entries = build_menu(s, track_title="Song", track_artist="Artist", has_track=True,
                              is_playing=True, status="Beat Sync: listening to Spotify")
         labels = [e.label for e in entries]
@@ -162,8 +162,8 @@ class MenuParityTests(unittest.TestCase):
         anim = next(e for e in entries if e.label == "Animation")
         self.assertEqual([c.value[1] for c in anim.children], list(AnimationMode.ALL))
         self.assertEqual(len(anim.children), 6)
-        self.assertTrue(next(c for c in anim.children if c.value[1] == AnimationMode.LUMN).checked)
-        self.assertIn("Lumn \u2014 Wide, soft album-color wash that swells to the beat",
+        self.assertTrue(next(c for c in anim.children if c.value[1] == AnimationMode.TIDE).checked)
+        self.assertIn("Tide \u2014 Wide, soft album-color wash that swells to the beat",
                       [c.label for c in anim.children])
         more = next(e for e in entries if e.label == "More")
         self.assertFalse(next(c for c in more.children if c.label == "Moving Lights").enabled)
@@ -186,7 +186,7 @@ class MenuParityTests(unittest.TestCase):
         self.assertEqual(delay_label(200), "+200 ms (Bluetooth headphones)")
         s = SettingsData(mode=AnimationMode.STILL, enabled=True)
         entries = build_menu(s)
-        self.assertIn("Beat Sync: off (choose Music Sync, Constellation or Lumn)", [e.label for e in entries])
+        self.assertIn("Beat Sync: off (choose Music Sync, Constellation or Tide)", [e.label for e in entries])
         s = SettingsData(mode=AnimationMode.MUSIC_SYNC, enabled=False)
         self.assertIn("Beat Sync: off", [e.label for e in build_menu(s)])
 

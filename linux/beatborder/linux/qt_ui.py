@@ -461,13 +461,13 @@ class SettingsWindow(QMainWindow):
             self.white_row.setVisible(s.colorSource == ColorSource.ALBUM and s.colorStyle == ColorStyle.TRUE_MATCH)
             self.white_accents.setChecked(s.whiteCoverAccents)
             self.custom_row.setVisible(s.colorSource == ColorSource.CUSTOM)
-            lumn = s.mode == AnimationMode.LUMN
+            tide = s.mode == AnimationMode.TIDE
             constellation = s.mode == AnimationMode.CONSTELLATION
-            neon = not lumn and not constellation
-            self.moving.setEnabled(not lumn)
+            neon = not tide and not constellation
+            self.moving.setEnabled(not tide)
             self.moving.setToolTip("Show a shooting star along the rim." if constellation else "Bright lights that travel around the rim.")
             self.eq.setEnabled(neon)
-            self.width_row.label.setText("Thickness" if lumn else "Width")
+            self.width_row.label.setText("Thickness" if tide else "Width")
             self._mode_note.setText(AnimationMode.subtitle(s.mode))
             self._color_style_note.setText(ColorStyle.subtitle(s.colorStyle))
             self._quality_note.setText({
@@ -585,7 +585,7 @@ class WelcomeWindow(QMainWindow):
 
     def _check_audio(self, status: QLabel) -> None:
         if self.controller.store.current.mode not in (
-                AnimationMode.MUSIC_SYNC, AnimationMode.CONSTELLATION, AnimationMode.LUMN):
+                AnimationMode.MUSIC_SYNC, AnimationMode.CONSTELLATION, AnimationMode.TIDE):
             self.controller.set_value("mode", AnimationMode.MUSIC_SYNC)
         self.controller.audio.start()
         status.setText(self.controller.audio.status)

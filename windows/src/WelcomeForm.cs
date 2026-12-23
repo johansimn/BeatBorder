@@ -43,7 +43,7 @@ sealed class WelcomeForm : Form
         };
         var note = new Label
         {
-            Text = "Tips: try Lumn for a wide, soft album-color wash, or Constellation for linked stars around the rim. Right-click the tray icon > Settings to change modes, colors, frame rate and resolution.",
+            Text = "Tips: try Tide for a wide, soft album-color wash, or Constellation for linked stars around the rim. Right-click the tray icon > Settings to change modes, colors, frame rate and resolution.",
             Font = new Font("Segoe UI", 9f),
             ForeColor = Color.FromArgb(160, 160, 175),
             AutoSize = false,

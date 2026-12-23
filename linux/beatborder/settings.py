@@ -26,16 +26,16 @@ from .color import RGB, encode_color, hex_rgb, parse_hex
 class AnimationMode:
     MUSIC_SYNC = "musicSync"
     CONSTELLATION = "constellation"
-    LUMN = "lumn"
+    TIDE = "tide"
     FLOW = "flow"
     IDLE = "idle"       # shown as "Calm"
     STILL = "still"
-    ALL = (MUSIC_SYNC, CONSTELLATION, LUMN, FLOW, IDLE, STILL)
+    ALL = (MUSIC_SYNC, CONSTELLATION, TIDE, FLOW, IDLE, STILL)
 
     TITLES = {
         MUSIC_SYNC: "Music Sync",
         CONSTELLATION: "Constellation",
-        LUMN: "Lumn",
+        TIDE: "Tide",
         FLOW: "Flow",
         IDLE: "Calm",
         STILL: "Still",
@@ -43,13 +43,13 @@ class AnimationMode:
     SUBTITLES = {
         MUSIC_SYNC: "Pulses with the beat of what's playing",
         CONSTELLATION: "Stars link and twinkle around the rim with the beat",
-        LUMN: "Wide, soft album-color wash that swells to the beat",
+        TIDE: "Wide, soft album-color wash that swells to the beat",
         FLOW: "Colors drift around the screen",
         IDLE: "Slow, gentle breathing",
         STILL: "A steady glow",
     }
-    TRAVEL_SPEED = {MUSIC_SYNC: 0.045, CONSTELLATION: 0.075, LUMN: 0.40, FLOW: 0.07, IDLE: 0.02, STILL: 0.0}
-    FLOW_SPEED = {MUSIC_SYNC: 0.035, CONSTELLATION: 0.018, LUMN: 0.47, FLOW: 0.06, IDLE: 0.012, STILL: 0.0}
+    TRAVEL_SPEED = {MUSIC_SYNC: 0.045, CONSTELLATION: 0.075, TIDE: 0.40, FLOW: 0.07, IDLE: 0.02, STILL: 0.0}
+    FLOW_SPEED = {MUSIC_SYNC: 0.035, CONSTELLATION: 0.018, TIDE: 0.47, FLOW: 0.06, IDLE: 0.012, STILL: 0.0}
 
     @classmethod
     def title(cls, mode: str) -> str:
@@ -61,7 +61,7 @@ class AnimationMode:
 
     @classmethod
     def needs_beat(cls, mode: str) -> bool:
-        return mode in (cls.MUSIC_SYNC, cls.CONSTELLATION, cls.LUMN)
+        return mode in (cls.MUSIC_SYNC, cls.CONSTELLATION, cls.TIDE)
 
     @classmethod
     def travel_speed(cls, mode: str) -> float:

@@ -3,17 +3,17 @@
 An album-colored glow around the edges of your Linux desktop, ported 1:1 from the macOS and
 Windows BeatBorder apps. It reads the song and cover art from MPRIS (Spotify, Cider/Apple Music,
 and other players), listens to the output monitor of PulseAudio/PipeWire to find the beat, and
-draws the same Lumn and neon rim lighting as the Mac and Windows versions.
+draws the same Tide and neon rim lighting as the Mac and Windows versions.
 
 ![BeatBorder Linux Settings, Welcome and mini player](docs/ui-windows-linux.png)
 
-![BeatBorder Linux Lumn, neon, flow and calm looks with presets](docs/preview-linux.png)
+![BeatBorder Linux Tide, neon, flow and calm looks with presets](docs/preview-linux.png)
 
 ## Features
 
 - **Animation modes:** Music Sync (beat-synced neon rim with equalizer edges, moving lights,
   accents and kick drops), **Constellation** (twinkling album-colored stars and links with a
-  shooting star), **Lumn** (wide, soft two-color 60/40 album wash that swells with the beat),
+  shooting star), **Tide** (wide, soft two-color 60/40 album wash that swells with the beat),
   Flow, Calm and Still.
 - **Themes and updates:** JSON theme import/export with colors, modes, width, glow, quality,
   frame rate and resolution. The GitHub updater checks `main` from a git checkout; release builds
@@ -22,7 +22,7 @@ draws the same Lumn and neon rim lighting as the Mac and Windows versions.
   the same rules as the Mac and Windows apps (true white and true black are kept exact in the last
   mode). Includes the **Use accent colors on white covers** option for True Match, Custom gradient,
   and the built-in Sunset, Ocean, Neon, Aurora, Moonlight, True White and True Black presets.
-- **Beat sync:** 24-band equalizer, tempo/phase lock, predictive beat grid, soft Lumn attack,
+- **Beat sync:** 24-band equalizer, tempo/phase lock, predictive beat grid, soft Tide attack,
   WCAG 2.3.1 flash limiting (at most three flashes per second), Reduce Flashing, Beat Punch
   (0 disables flashes) and Beat Timing from -100 to +300 ms with 5 ms Earlier/Later steps.
 - **Quality:** Battery Saver (half resolution, 30 fps, hop 512), Balanced (full resolution,
@@ -104,9 +104,9 @@ written to `$XDG_DATA_HOME/BeatBorder/beatborder.log` (menu: **More → Open Log
 - **Core (platform-free):** `beatborder/color.py` (OKLab/OKLCh), `palette.py` (dense k-means++
   album analysis, True Match/Vibrant shaping, white-cover accents, ring blending),
   `beat_detector.py` (48 kHz FFT onset analysis, tempo/phase grid, 24 bands),
-  `beat_state.py`, `light_engine.py` (beat envelope, predictions, flash governor, Lumn and
+  `beat_state.py`, `light_engine.py` (beat envelope, predictions, flash governor, Tide and
   neon frame state) and `rim_raster.py` (same four edge-strip raster as `Shader.swift` and
-  `RimRaster.cs`, with the same Lumn and neon curves).
+  `RimRaster.cs`, with the same Tide and neon curves).
 - **Linux adapters:** `linux/mpris.py` polls `playerctl` for MPRIS sessions and parses metadata;
   it loads cover art from `file://`, `data:` or `http(s)` URLs and extracts both palettes.
   `linux/audio.py` runs `parec` on the default sink's monitor (`<sink>.monitor` or
@@ -163,7 +163,7 @@ Covered areas: settings defaults and Windows-key migration, menu labels/checks/a
 swatches, OKLab math and palette parity (True Match, Vibrant, True Whites & Blacks, exact
 white/black presets and helpers, white-cover accents, fallback),
 deterministic album clustering, synthetic kick detection and timing/latency stamps, tempo lock,
-24-band output, light engine beat pulses, Lumn 60/40 ring and soft swell, flash limiting,
+24-band output, light engine beat pulses, Tide 60/40 ring and soft swell, flash limiting,
 quality frame rates, rim raster invariants and premultiplied pixel output, PNG round-trip,
 contact-sheet rendering, MPRIS parsing/session selection/stale-art clearing, `parec` command and
 float decoder, controller timing nudges, XDG log writing, and offscreen Qt Settings/Welcome/Mini

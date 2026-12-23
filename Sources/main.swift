@@ -179,10 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updatePalette() {
         let s = Settings.shared
-        // Lumn takes the selected two colors exactly as chosen: 60% primary, 40% secondary. The
-        // neon palette helpers add midpoints and lift dark colors, which would turn Lumn's two
+        // Tide takes the selected two colors exactly as chosen: 60% primary, 40% secondary. The
+        // neon palette helpers add midpoints and lift dark colors, which would turn Tide's two
         // colors pastel and shift its hues.
-        if s.mode == .lumn {
+        if s.mode == .tide {
             switch s.colorSource {
             case .album:
                 if player.albumPalette.isEmpty { LightEngine.shared.setPalette(LightEngine.fallbackPalette) }

@@ -40,7 +40,7 @@ class FlashGovernor:
             star = 0.18 + 0.34 * f.pulse * k + 0.10 * f.level * k + 0.12 * f.drop * k
             v = min(max(star, 0.0), 1.0) * 0.62
             return linear(v) * palette_luminance
-        if f.lumn:
+        if f.tide:
             thr = 0.075 * (1 + 0.26 * f.pulse * k + 0.05 * f.level * k + 0.12 * f.drop * k)
             dl = 0.018
             cut = 1.0 - smoothstep(0.86, 1.42, dl / thr)
@@ -49,9 +49,9 @@ class FlashGovernor:
             halo = 0.06 * math.exp(-dl / (thr * 0.35))
             profile = cut * (0.90 * thin + 1.85 * wash + halo)
             drv = 0.62 + 0.95 * f.pulse * k + 0.16 * f.level * k + 0.25 * f.drop * k
-            lumn_gain = profile * f.intensity * drv * 1.90
-            a = 0.98 * (1.0 - math.exp(-lumn_gain * 1.85))
-            v = min(1.0 - math.exp(-lumn_gain * 1.8), a)
+            tide_gain = profile * f.intensity * drv * 1.90
+            a = 0.98 * (1.0 - math.exp(-tide_gain * 1.85))
+            v = min(1.0 - math.exp(-tide_gain * 1.8), a)
             return linear(v) * palette_luminance
         d = 0.3
         beat_swell = 1 + 0.32 * f.pulse * k + 0.07 * f.level * k + 0.14 * f.drop * k
@@ -264,16 +264,16 @@ class LightEngine:
 
     def _current_ring(self) -> List[OKLab]:
         if self._balances_album_colors:
-            if self._ring_mode == AnimationMode.LUMN:
-                return self.lumn_ring([r.lab for r in self._album_palette])
+            if self._ring_mode == AnimationMode.TIDE:
+                return self.tide_ring([r.lab for r in self._album_palette])
             return ring(self._album_palette, self.LUT_SIZE)
-        if self._ring_mode == AnimationMode.LUMN:
-            return self.lumn_ring([OKLab.from_srgb(c) for c in self._target_colors])
+        if self._ring_mode == AnimationMode.TIDE:
+            return self.tide_ring([OKLab.from_srgb(c) for c in self._target_colors])
         return self._ring_colors(self._target_colors)
 
     @staticmethod
-    def lumn_ring(labs: Sequence[OKLab]) -> List[OKLab]:
-        """Lumn's two-colour gradient: primary 60% / secondary 40%, smooth OKLab transitions."""
+    def tide_ring(labs: Sequence[OKLab]) -> List[OKLab]:
+        """Tide's two-colour gradient: primary 60% / secondary 40%, smooth OKLab transitions."""
         primary = labs[0] if labs else OKLab(0.66, 0.04, -0.18)
         secondary = labs[1] if len(labs) > 1 else primary
         out: List[OKLab] = []
@@ -375,7 +375,7 @@ class LightEngine:
         punch = float(s.sensitivity)
         punch_gain = min(punch / 0.3, 1.0)
         extreme = s.quality == Quality.EXTREME
-        lumn = mode == AnimationMode.LUMN
+        tide = mode == AnimationMode.TIDE
         constellation = mode == AnimationMode.CONSTELLATION
         pulse = 0.0
         accent = 0.0
@@ -392,7 +392,7 @@ class LightEngine:
             active_period = beat.period if beat.tempo_confidence > 0.45 and beat.period > 0.25 else self._tempo
             decay = (min(base_decay, min(0.24, max(0.08, active_period * 0.32)))
                      if active_period > 0 else base_decay)
-            if lumn:
+            if tide:
                 decay = min(0.26, max(0.12, decay * 1.3))
 
             grid_ok = beat.tempo_confidence > 0.45 and beat.period > 0.25 and beat.grid_time > 0
@@ -440,15 +440,15 @@ class LightEngine:
                 pulse = peak * math.exp(-since / decay)
 
             self._tempo = beat.period if beat.tempo_confidence > 0.45 and beat.period > 0.25 else 0.0
-            if not lumn:
+            if not tide:
                 a = beat.accents.latest(t)
                 if a is not None and t - a[0] < 0.6:
                     accent = a[1] * math.exp(-(t - a[0]) / 0.11)
             target_level = 0.5 * beat.breath + 0.5 * beat.level * beat.level
 
-            # Lumn's ambient wash and the Constellation star field do not use the 24-band
+            # Tide's ambient wash and the Constellation star field do not use the 24-band
             # equalizer; skip those 24 smoothed followers.
-            if not lumn and not constellation:
+            if not tide and not constellation:
                 up = 1.0 - math.exp(-dt / (0.008 if extreme else 0.02))
                 down = 1.0 - math.exp(-dt / (0.09 if extreme else 0.14))
                 slow = 1.0 - math.exp(-dt / 0.25)
@@ -482,18 +482,18 @@ class LightEngine:
         target_level += (0.22 - target_level) * self._rest
         motion = 1.0 - self._rest
 
-        if not self.hearing_music or lumn or constellation:
+        if not self.hearing_music or tide or constellation:
             fall = 1.0 - math.exp(-dt / 0.3)
             for i in range(24):
                 self._eq[i] -= self._eq[i] * fall
                 self._eq_slow[i] -= self._eq_slow[i] * fall
-            if lumn or constellation:
+            if tide or constellation:
                 self._eq_amount = 0.0
             if not self.hearing_music:
                 self._music_since = -1.0
         self._drop *= math.exp(-dt / 1.2)
         sounding = self.hearing_music and now - beat.last_sound_time < 0.15
-        if not lumn and not constellation:
+        if not tide and not constellation:
             self._eq_amount += ((1.0 if s.equalizer and sounding else 0.0) - self._eq_amount) * (
                 1.0 - math.exp(-dt / (0.5 if sounding else 0.12)))
         if self._eq_amount < 0.001:
@@ -509,10 +509,10 @@ class LightEngine:
         if self._kick < 0.001:
             self._kick = 0.0
 
-        speed = 0.0 if self._reduce_motion else (AnimationMode.flow_speed(mode) + self._kick * (0.08 if (lumn or constellation) else 0.15)) * motion
+        speed = 0.0 if self._reduce_motion else (AnimationMode.flow_speed(mode) + self._kick * (0.08 if (tide or constellation) else 0.15)) * motion
         self._phase = (self._phase + dt * speed) % 1.0
-        if lumn or constellation:
-            # Lumn has no comets, but its travelling glow lobes use travel. Constellation uses the
+        if tide or constellation:
+            # Tide has no comets, but its travelling glow lobes use travel. Constellation uses the
             # same travel clock for its shooting star and star-field drift (plus the music clock for
             # twinkle and drift, sped up by kicks).
             travel_speed = 0.0 if self._reduce_motion else (AnimationMode.travel_speed(mode) + self._kick * 0.20 + self._drop * 0.15) * motion
@@ -528,15 +528,15 @@ class LightEngine:
             flow_rate = ((1.0 / self._tempo) / 0.9 / 2.0) if (extreme and self._tempo > 0) else (1.0 + 1.8 * highs * self._eq_amount)
             if mode != AnimationMode.STILL and not self._reduce_motion:
                 self._clock += dt * flow_rate * motion
-        streaks_target = 1.0 if (s.movingLights and not lumn) else 0.0
+        streaks_target = 1.0 if (s.movingLights and not tide) else 0.0
         self._streaks += (streaks_target - self._streaks) * (1.0 - math.exp(-dt / 0.4))
 
         if gentle:
             a = 1.0 - math.exp(-dt / 0.07)
             self._smoothed_pulse += (pulse - self._smoothed_pulse) * (a if pulse > self._smoothed_pulse else 1.0)
             pulse = self._smoothed_pulse
-        elif lumn or constellation:
-            # Lumn and Constellation breathe in over ~45 ms so beats swell rather than flash.
+        elif tide or constellation:
+            # Tide and Constellation breathe in over ~45 ms so beats swell rather than flash.
             a = 1.0 - math.exp(-dt / 0.045)
             self._smoothed_pulse += (pulse - self._smoothed_pulse) * (a if pulse > self._smoothed_pulse else 1.0)
             pulse = self._smoothed_pulse
@@ -556,10 +556,10 @@ class LightEngine:
             accent=accent,
             streaks=self._streaks,
             drop=self._drop,
-            eq_amount=0.0 if (lumn or constellation) else self._eq_amount * (1.0 if extreme else 0.5 + 0.5 * punch),
+            eq_amount=0.0 if (tide or constellation) else self._eq_amount * (1.0 if extreme else 0.5 + 0.5 * punch),
             eq=list(self._eq),
             quality=Quality.level(s.quality),
-            lumn=lumn,
+            tide=tide,
             constellation=constellation,
         )
         # Photosensitivity: never more than three flashes a second (WCAG 2.3.1).
@@ -574,7 +574,7 @@ class LightEngine:
         settling = (self._eq_amount > 0.003 or self._kick > 0.003 or self._drop > 0.01 or f.pulse > 0.003
                     or f.accent > 0.003
                     or (not breathing and abs(self._level - target_level) > 0.003)
-                    or abs(self._streaks - (1.0 if s.movingLights and not lumn else 0.0)) > 0.003
+                    or abs(self._streaks - (1.0 if s.movingLights and not tide else 0.0)) > 0.003
                     or abs(self._color_step_target - self._color_step) > 0.001
                     or (0 < self._rest < 1))
         if (self.hearing_music or fading or colors_moving or settling or now < self._awake_until):

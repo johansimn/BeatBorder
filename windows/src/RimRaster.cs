@@ -18,7 +18,7 @@ sealed class RimRaster
     public readonly int W, H, Depth;
     public readonly float LaidOutThickness;
     public     readonly AnimationMode Mode;
-    readonly bool lumn;
+    readonly bool tide;
     readonly bool constellation;
     readonly int perimeter;
     readonly float thickness0;
@@ -44,8 +44,8 @@ sealed class RimRaster
     const float CurveScale = 256f;
     static readonly byte[] alphaCurve = new byte[CurveSize];
     static readonly float[] gainCurve = new float[CurveSize];
-    static readonly byte[] lumnAlphaCurve = new byte[CurveSize];
-    static readonly float[] lumnGainCurve = new float[CurveSize];
+    static readonly byte[] tideAlphaCurve = new byte[CurveSize];
+    static readonly float[] tideGainCurve = new float[CurveSize];
 
     static RimRaster()
     {
@@ -54,11 +54,11 @@ sealed class RimRaster
             float g = i / CurveScale;
             alphaCurve[i] = (byte)Math.Clamp(MathF.Round(0.96f * (1 - MathF.Exp(-g * 1.75f)) * 255), 0, 255);
             gainCurve[i] = 0.95f * (1 - MathF.Exp(-g * 1.62f));
-            // Lumn's own curves (Shader.swift): 0.98 alpha, 1.0 gain, clamped to alpha so the
+            // Tide's own curves (Shader.swift): 0.98 alpha, 1.0 gain, clamped to alpha so the
             // premultiplied colour never exceeds it.
             float la = 0.98f * (1 - MathF.Exp(-g * 1.85f));
-            lumnAlphaCurve[i] = (byte)Math.Clamp(MathF.Round(la * 255), 0, 255);
-            lumnGainCurve[i] = MathF.Min(1 - MathF.Exp(-g * 1.8f), la);
+            tideAlphaCurve[i] = (byte)Math.Clamp(MathF.Round(la * 255), 0, 255);
+            tideGainCurve[i] = MathF.Min(1 - MathF.Exp(-g * 1.8f), la);
         }
     }
 
@@ -67,14 +67,14 @@ sealed class RimRaster
         W = Math.Max(width, 4); H = Math.Max(height, 4);
         LaidOutThickness = thicknessPoints;
         Mode = mode;
-        lumn = mode == AnimationMode.Lumn;
+        tide = mode == AnimationMode.Tide;
         constellation = mode == AnimationMode.Constellation;
-        // Lumn's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
+        // Tide's ambient wash is 1.5× thicker than the neon rim, swells up to 1.43× on beats
         // (pulse + level + drop) and fades out by 1.42× its swelled reach. Constellation is 1.25×
         // thicker (matching Overlay) and its reach/cut is 1.55× thick. The strip must cover the
         // full worst-case depth so the wash or star field never hits a clipped edge.
-        thickness0 = thicknessPoints * scale * (lumn ? 1.5f : (constellation ? 1.25f : 1f));
-        float depthFactor = lumn ? 1.42f * 1.43f : (constellation ? 1.55f * 1.55f : 1.55f * 1.35f);
+        thickness0 = thicknessPoints * scale * (tide ? 1.5f : (constellation ? 1.25f : 1f));
+        float depthFactor = tide ? 1.42f * 1.43f : (constellation ? 1.55f * 1.55f : 1.55f * 1.35f);
         Depth = (int)Math.Max(1, Math.Min(MathF.Ceiling(thickness0 * depthFactor) + 2, Math.Min(W, H) / 2));
         perimeter = 2 * (W + H);
         colR = new float[perimeter]; colG = new float[perimeter]; colB = new float[perimeter];
@@ -277,9 +277,9 @@ sealed class RimRaster
     {
         int q = f.Quality;
         maxRow = 0;
-        if (f.Lumn)
+        if (f.Tide)
         {
-            // Lumn's three radial bases: a thin always-lit rim, a plateau-and-shoulder wash core
+            // Tide's three radial bases: a thin always-lit rim, a plateau-and-shoulder wash core
             // (weighted around the rim by the travelling lobes), and a constant faint wide halo.
             float th = Math.Max(thickness0 * (1 + 0.26f * f.Pulse + 0.05f * f.Level + 0.12f * f.Drop), 1);
             for (int k = 0; k <= Depth; k++)
@@ -332,9 +332,9 @@ sealed class RimRaster
     {
         var lut = f.Lut;
         if (lut.Length == 0) return;
-        if (f.Lumn)
+        if (f.Tide)
         {
-            // Lumn: the ring already holds the two-colour 60/40 gradient. The thin rim stays at
+            // Tide: the ring already holds the two-colour 60/40 gradient. The thin rim stays at
             // 0.90 everywhere; the plateau wash core is weighted by three travelling lobes (plus
             // a faster six-lobe ripple) chasing counterclockwise around the rim via f.Travel.
             float intensityL = f.Intensity;
@@ -599,8 +599,8 @@ sealed class RimRaster
         var kT = kTube; var kN = kNear; var dr = drive;
         var cr = colR; var cg = colG; var cb = colB;
         var pIdx = pIndex[s]; var rIdx = rowIndex[s];
-        var aCurve = lumn ? lumnAlphaCurve : alphaCurve;
-        var gCurve = lumn ? lumnGainCurve : gainCurve;
+        var aCurve = tide ? tideAlphaCurve : alphaCurve;
+        var gCurve = tide ? tideGainCurve : gainCurve;
         int parts = Math.Clamp(Environment.ProcessorCount, 1, 8);
         Parallel.For(0, parts, part =>
         {

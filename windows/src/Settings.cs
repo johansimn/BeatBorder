@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace BeatBorder;
 
-public enum AnimationMode { MusicSync, Constellation, Lumn, Flow, Idle, Still }
+public enum AnimationMode { MusicSync, Constellation, Tide, Flow, Idle, Still }
 public enum ColorStyle { TrueMatch, Vibrant, TrueNeutrals }
 public enum ColorSource { Album, Custom, Sunset, Ocean, Neon, Aurora, Mono, TrueWhite, TrueBlack }
 public enum Quality { Low, Normal, Extreme }
@@ -203,6 +203,22 @@ public sealed class FrameRateLimitJsonConverter : JsonConverter<FrameRateLimit>
         writer.WriteStringValue(value.Key());
 }
 
+/// Reads the animation mode by name. A mode this version doesn't know (renamed or from a newer
+/// build) falls back to Music Sync instead of making the whole settings file unreadable.
+public sealed class AnimationModeJsonConverter : JsonConverter<AnimationMode>
+{
+    public override AnimationMode Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String && Enum.TryParse(reader.GetString()?.Trim(), true, out AnimationMode mode)
+            && Enum.IsDefined(mode))
+            return mode;
+        return AnimationMode.MusicSync;
+    }
+
+    public override void Write(Utf8JsonWriter writer, AnimationMode value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
+}
+
 public sealed class RenderResolutionJsonConverter : JsonConverter<RenderResolution>
 {
     public override RenderResolution Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -222,7 +238,7 @@ static class Names
     {
         AnimationMode.MusicSync => "Music Sync",
         AnimationMode.Constellation => "Constellation",
-        AnimationMode.Lumn => "Lumn",
+        AnimationMode.Tide => "Tide",
         AnimationMode.Flow => "Flow",
         AnimationMode.Idle => "Calm",
         _ => "Still",
@@ -232,7 +248,7 @@ static class Names
     {
         AnimationMode.MusicSync => "Pulses with the beat of what's playing",
         AnimationMode.Constellation => "Stars link and twinkle around the rim with the beat",
-        AnimationMode.Lumn => "Wide, soft album-color wash that swells to the beat",
+        AnimationMode.Tide => "Wide, soft album-color wash that swells to the beat",
         AnimationMode.Flow => "Colors drift around the screen",
         AnimationMode.Idle => "Slow, gentle breathing",
         _ => "A steady glow",
@@ -240,13 +256,13 @@ static class Names
 
     /// Modes that listen to the music for beats (and need audio access).
     public static bool NeedsBeat(this AnimationMode m) =>
-        m == AnimationMode.MusicSync || m == AnimationMode.Constellation || m == AnimationMode.Lumn;
+        m == AnimationMode.MusicSync || m == AnimationMode.Constellation || m == AnimationMode.Tide;
 
     /// Laps per second of the travelling lights.
     public static double TravelSpeed(this AnimationMode m) => m switch
     {
         AnimationMode.MusicSync => 0.045, AnimationMode.Constellation => 0.075,
-        AnimationMode.Lumn => 0.40, AnimationMode.Flow => 0.07,
+        AnimationMode.Tide => 0.40, AnimationMode.Flow => 0.07,
         AnimationMode.Idle => 0.02, _ => 0,
     };
 
@@ -254,7 +270,7 @@ static class Names
     public static double FlowSpeed(this AnimationMode m) => m switch
     {
         AnimationMode.MusicSync => 0.035, AnimationMode.Constellation => 0.018,
-        AnimationMode.Lumn => 0.47, AnimationMode.Flow => 0.06,
+        AnimationMode.Tide => 0.47, AnimationMode.Flow => 0.06,
         AnimationMode.Idle => 0.012, _ => 0,
     };
 
@@ -394,7 +410,7 @@ static class Settings
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
-        Converters = { new FrameRateLimitJsonConverter(), new RenderResolutionJsonConverter(), new JsonStringEnumConverter() },
+        Converters = { new AnimationModeJsonConverter(), new FrameRateLimitJsonConverter(), new RenderResolutionJsonConverter(), new JsonStringEnumConverter() },
     };
 
     static SettingsData Load()

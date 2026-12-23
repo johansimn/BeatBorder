@@ -56,10 +56,10 @@ class QtFrontEndTests(unittest.TestCase):
         self.assertTrue(win.white_row.isVisibleTo(win))
         self.assertFalse(win.custom_row.isVisibleTo(win))
         self.assertEqual(win.mode.currentData(), AnimationMode.MUSIC_SYNC)
-        # Change mode to Lumn: moving lights / equalizer disable, thickness label changes.
-        win.mode.setCurrentIndex(win.mode.findData(AnimationMode.LUMN))
+        # Change mode to Tide: moving lights / equalizer disable, thickness label changes.
+        win.mode.setCurrentIndex(win.mode.findData(AnimationMode.TIDE))
         self.app.processEvents()
-        self.assertEqual(self.store.current.mode, AnimationMode.LUMN)
+        self.assertEqual(self.store.current.mode, AnimationMode.TIDE)
         self.assertFalse(win.moving.isEnabled())
         self.assertFalse(win.eq.isEnabled())
         self.assertEqual(win.width_row.label.text(), "Thickness")
@@ -136,20 +136,20 @@ class QtFrontEndTests(unittest.TestCase):
             self.assertTrue(self.store.current.equalizer)
             runtime._handle(next(e for e in flat if e.action == "settings.toggle" and e.value == "equalizer"))
             self.assertFalse(self.store.current.equalizer)
-            # Disabled moving/equalizer entries in Lumn still cannot be toggled by the menu handler?
+            # Disabled moving/equalizer entries in Tide still cannot be toggled by the menu handler?
             # The handler is defensive only through UI state; menu_model marks them disabled.
-            self.store.update(mode=AnimationMode.LUMN)
+            self.store.update(mode=AnimationMode.TIDE)
             runtime._rebuild_menu()
-            lumn_entries = []
+            tide_entries = []
             walk_l = runtime._menu_entries
 
             def flat2(entries):
                 for e in entries:
-                    lumn_entries.append(e)
+                    tide_entries.append(e)
                     flat2(e.children)
 
             flat2(walk_l)
-            self.assertFalse(next(e for e in lumn_entries if e.action == "settings.toggle"
+            self.assertFalse(next(e for e in tide_entries if e.action == "settings.toggle"
                                   and e.value == "movingLights").enabled)
         finally:
             runtime._mini_timer.stop()
@@ -173,11 +173,11 @@ class QtFrontEndTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(overlay._shown)
             # Thickness and mode changes rebuild the rim raster and keep it shown.
-            self.store.update(thickness=120.0, mode=AnimationMode.LUMN)
+            self.store.update(thickness=120.0, mode=AnimationMode.TIDE)
             overlay._tick()
             self.app.processEvents()
             self.assertAlmostEqual(overlay._monitors[0].raster.laid_out_thickness, 120.0)
-            self.assertTrue(overlay._monitors[0].raster.lumn)
+            self.assertTrue(overlay._monitors[0].raster.tide)
             # Turning the light off fades out, then hides the overlay windows.
             self.store.update(enabled=False)
             for _ in range(80):
