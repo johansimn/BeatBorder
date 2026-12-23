@@ -5,4 +5,4 @@ detection, light engine, CPU rim raster and settings) and Linux adapters (MPRIS 
 PulseAudio/PipeWire capture, Qt overlay/tray/UI). See README.md.
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"

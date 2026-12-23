@@ -37,7 +37,7 @@ public static class Updater
     {
         get
         {
-            var v = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 3, 0);
+            var v = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 4, 0);
             return new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
         }
     }
