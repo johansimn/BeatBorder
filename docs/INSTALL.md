@@ -41,7 +41,7 @@ open build/BeatBorder.app
 
 ## Windows preview
 
-Download **BeatBorder-Windows-x64.zip** or **BeatBorder-Windows-ARM64.zip** from the [Windows release](https://github.com/johansimn/BeatBorder/releases/tag/v1.3), unzip it, and run `BeatBorder.exe`. SmartScreen may warn because the build is unsigned: choose **More info → Run anyway**.
+Download **BeatBorder-Windows-x64.zip** or **BeatBorder-Windows-ARM64.zip** from the [Windows release](https://github.com/johansimn/BeatBorder/releases/tag/v1.4), unzip it, and run `BeatBorder.exe`. SmartScreen may warn because the build is unsigned: choose **More info → Run anyway**.
 
 A WinGet manifest is not published yet. Until it is, the zip is the supported install path.
 

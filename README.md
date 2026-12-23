@@ -84,7 +84,7 @@ BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**, w
 modes as macOS — Music Sync, Constellation, Tide, Flow, Calm and Still — plus the Settings window,
 Mini Player, Welcome flow, theme import/export, frame-rate and resolution presets, and the GitHub
 auto-updater. Grab **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
-[v1.3 release](../../releases/tag/v1.3), unzip it anywhere and run **BeatBorder.exe**.
+[v1.4 release](../../releases/tag/v1.4), unzip it anywhere and run **BeatBorder.exe**.
 SmartScreen may say "Windows protected your PC" because it isn't signed: click **More info → Run anyway**.
 
 It lives in the tray next to the clock: click the icon to turn the light on or off, right-click it for
