@@ -216,7 +216,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             it.target = self
             it.action = #selector(openAudioPrivacy)
         case .off:
-            it.title = Settings.shared.mode.needsBeat ? "Beat Sync: off" : "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
+            it.title = Settings.shared.mode.needsBeat ? "Beat Sync: off" : "Beat Sync: off (choose Music Sync, Constellation or Tide)"
         case .failed(let message):
             it.title = "Beat Sync unavailable: \(message)"
             it.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)

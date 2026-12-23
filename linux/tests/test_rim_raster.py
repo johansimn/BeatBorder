@@ -16,14 +16,14 @@ def frame_for(mode, lut, pulse=0.0):
     return LightFrame(
         lut=lut, intensity=0.9, thickness=14.0, phase=0.0, clock_value=1.5,
         pulse=pulse, level=0.4, travel=0.2, accent=0.2, streaks=1.0, drop=0.0,
-        eq_amount=0.6 if mode != AnimationMode.LUMN else 0.0,
-        eq=[0.5] * 24, quality=Quality.level(Quality.NORMAL), lumn=mode == AnimationMode.LUMN,
+        eq_amount=0.6 if mode != AnimationMode.TIDE else 0.0,
+        eq=[0.5] * 24, quality=Quality.level(Quality.NORMAL), tide=mode == AnimationMode.TIDE,
     )
 
 
 class RimRasterTests(unittest.TestCase):
-    def test_lumn_is_deeper_than_neon(self):
-        a = RimRaster(160, 100, 1.0, 12.0, AnimationMode.LUMN)
+    def test_tide_is_deeper_than_neon(self):
+        a = RimRaster(160, 100, 1.0, 12.0, AnimationMode.TIDE)
         b = RimRaster(160, 100, 1.0, 12.0, AnimationMode.MUSIC_SYNC)
         self.assertGreater(a.depth, b.depth)
         self.assertEqual(a.strip_count() if hasattr(a, "strip_count") else len(a.strips), 4)
@@ -52,10 +52,10 @@ class RimRasterTests(unittest.TestCase):
         self.assertGreater(total_nonzero, 500)
         self.assertEqual(r.render(0), r.render(0))
 
-    def test_lumn_60_40_ring_colours_around_edges(self):
-        lut = LightEngine.lumn_ring([OKLab.from_srgb(hex_rgb(0xFF0000)), OKLab.from_srgb(hex_rgb(0x0000FF))])
-        f = frame_for(AnimationMode.LUMN, lut, pulse=0.3)
-        r = RimRaster(160, 100, 1.0, 12.0, AnimationMode.LUMN)
+    def test_tide_60_40_ring_colours_around_edges(self):
+        lut = LightEngine.tide_ring([OKLab.from_srgb(hex_rgb(0xFF0000)), OKLab.from_srgb(hex_rgb(0x0000FF))])
+        f = frame_for(AnimationMode.TIDE, lut, pulse=0.3)
+        r = RimRaster(160, 100, 1.0, 12.0, AnimationMode.TIDE)
         r.prepare(f)
         # Top strip pixel at the top edge, centre x: perimeter position is in the primary (red) zone.
         top = r.render(0)
@@ -84,7 +84,7 @@ class RimRasterTests(unittest.TestCase):
         self.assertNotEqual(normal, extreme)
 
     def test_depth_floor_and_minimum_size(self):
-        r = RimRaster(2, 2, 1.0, 60.0, AnimationMode.LUMN)
+        r = RimRaster(2, 2, 1.0, 60.0, AnimationMode.TIDE)
         self.assertEqual(r.W, 4)
         self.assertEqual(r.H, 4)
         self.assertGreaterEqual(r.depth, 1)

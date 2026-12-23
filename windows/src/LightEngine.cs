@@ -129,17 +129,17 @@ sealed class LightEngine
     }
 
     /// Caller holds paletteGate. The ring for the current look: a full palette cycle for the neon
-    /// modes, or Lumn's two-colour 60/40 gradient.
+    /// modes, or Tide's two-colour 60/40 gradient.
     OKLab[] CurrentRing()
     {
         if (balancesAlbumColors)
-            return ringMode == AnimationMode.Lumn ? LumnRing(albumPalette.Select(r => r.Lab).ToList()) : Palette.Ring(albumPalette, LutSize);
-        return ringMode == AnimationMode.Lumn ? LumnRing(targetColors.Select(OKLab.FromSrgb).ToList()) : Ring(targetColors);
+            return ringMode == AnimationMode.Tide ? TideRing(albumPalette.Select(r => r.Lab).ToList()) : Palette.Ring(albumPalette, LutSize);
+        return ringMode == AnimationMode.Tide ? TideRing(targetColors.Select(OKLab.FromSrgb).ToList()) : Ring(targetColors);
     }
 
-    /// Lumn's two-colour gradient: primary holds 60% of the rim, secondary 40%, with short OKLab
-    /// transitions and a smooth wrap. Matches LightEngine.lumnRing on macOS.
-    static OKLab[] LumnRing(List<OKLab> labs)
+    /// Tide's two-colour gradient: primary holds 60% of the rim, secondary 40%, with short OKLab
+    /// transitions and a smooth wrap. Matches LightEngine.tideRing on macOS.
+    static OKLab[] TideRing(List<OKLab> labs)
     {
         var primary = labs.Count > 0 ? labs[0] : new OKLab(0.66f, 0.04f, -0.18f);
         var secondary = labs.Count > 1 ? labs[1] : primary;
@@ -231,7 +231,7 @@ sealed class LightEngine
         float punch = (float)s.Sensitivity;
         float punchGain = Math.Min(punch / 0.3f, 1);
         bool extreme = s.Quality == Quality.Extreme;
-        bool lumn = mode == AnimationMode.Lumn;
+        bool tide = mode == AnimationMode.Tide;
         bool constellation = mode == AnimationMode.Constellation;
         float pulse = 0, accent = 0, targetLevel = 0;
         HearingMusic = mode.NeedsBeat() && now - beat.LastSoundTime < 1.0;
@@ -245,7 +245,7 @@ sealed class LightEngine
             float baseDecay = extreme ? 0.085f + 0.045f * punch : 0.11f + 0.055f * punch;
             double activePeriod = beat.TempoConfidence > 0.45f && beat.Period > 0.25 ? beat.Period : tempo;
             float decay = activePeriod > 0 ? Math.Min(baseDecay, (float)Math.Min(0.24, Math.Max(0.08, activePeriod * 0.32))) : baseDecay;
-            if (lumn) decay = Math.Min(0.26f, Math.Max(0.12f, decay * 1.3f));
+            if (tide) decay = Math.Min(0.26f, Math.Max(0.12f, decay * 1.3f));
 
             bool gridOK = beat.TempoConfidence > 0.45f && beat.Period > 0.25 && beat.GridTime > 0;
             if (gridOK)
@@ -300,13 +300,13 @@ sealed class LightEngine
             }
 
             tempo = beat.TempoConfidence > 0.45f && beat.Period > 0.25 ? beat.Period : 0;
-            if (!lumn && beat.Accents.Latest(t) is { } a && t - a.time < 0.6)
+            if (!tide && beat.Accents.Latest(t) is { } a && t - a.time < 0.6)
                 accent = a.strength * MathF.Exp(-(float)(t - a.time) / 0.11f);
             targetLevel = 0.5f * beat.Breath + 0.5f * beat.Level * beat.Level;
 
-            // Lumn's ambient wash and the Constellation star field do not use the 24-band
+            // Tide's ambient wash and the Constellation star field do not use the 24-band
             // equalizer; skip those 24 smoothed followers.
-            if (!lumn && !constellation)
+            if (!tide && !constellation)
             {
                 float up = (float)(1 - Math.Exp(-dt / (extreme ? 0.008 : 0.02)));
                 float down = (float)(1 - Math.Exp(-dt / (extreme ? 0.09 : 0.14)));
@@ -348,16 +348,16 @@ sealed class LightEngine
         targetLevel += (0.22f - targetLevel) * rest;
         double motion = 1 - rest;
 
-        if (!HearingMusic || lumn || constellation)
+        if (!HearingMusic || tide || constellation)
         {
             float fall = (float)(1 - Math.Exp(-dt / 0.3));
             for (int i = 0; i < 24; i++) { eq[i] -= eq[i] * fall; eqSlow[i] -= eqSlow[i] * fall; }
-            if (lumn || constellation) eqAmount = 0;
+            if (tide || constellation) eqAmount = 0;
             if (!HearingMusic) musicSince = -1;
         }
         drop *= (float)Math.Exp(-dt / 1.2);
         bool sounding = HearingMusic && now - beat.LastSoundTime < 0.15;
-        if (!lumn && !constellation)
+        if (!tide && !constellation)
             eqAmount += ((s.Equalizer && sounding ? 1 : 0) - eqAmount) * (float)(1 - Math.Exp(-dt / (sounding ? 0.5 : 0.12)));
         if (eqAmount < 0.001f) eqAmount = 0;
         colorStep += (colorStepTarget - colorStep) * (1 - Math.Exp(-dt / 0.12));
@@ -368,12 +368,12 @@ sealed class LightEngine
         kick *= (float)Math.Exp(-dt / 0.35);
         if (kick < 0.001f) kick = 0;
 
-        double speed = reduceMotion ? 0 : (mode.FlowSpeed() + kick * ((lumn || constellation) ? 0.08 : 0.15)) * motion;
+        double speed = reduceMotion ? 0 : (mode.FlowSpeed() + kick * ((tide || constellation) ? 0.08 : 0.15)) * motion;
         phase = (phase + dt * speed) % 1;
-        // Lumn has no comets, but its travelling glow lobes use travel. Constellation uses the
+        // Tide has no comets, but its travelling glow lobes use travel. Constellation uses the
         // same travel clock for its shooting star and star-field drift (plus the music clock for
         // twinkle and drift, sped up by kicks).
-        if (lumn || constellation)
+        if (tide || constellation)
         {
             double travelSpeed = reduceMotion ? 0 : (mode.TravelSpeed() + kick * 0.20 + drop * 0.15) * motion;
             travel = (travel + dt * travelSpeed) % 1;
@@ -394,7 +394,7 @@ sealed class LightEngine
             double flowRate = extreme && tempo > 0 ? (1 / tempo) / 0.9 / 2 : 1 + 1.8 * highs * eqAmount;
             if (mode != AnimationMode.Still && !reduceMotion) clock += dt * flowRate * motion;
         }
-        streaks += (((s.MovingLights && !lumn) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
+        streaks += (((s.MovingLights && !tide) ? 1 : 0) - streaks) * (float)(1 - Math.Exp(-dt / 0.4));
 
         if (gentle)
         {
@@ -402,9 +402,9 @@ sealed class LightEngine
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1);
             pulse = smoothedPulse;
         }
-        else if (lumn || constellation)
+        else if (tide || constellation)
         {
-            // Lumn and Constellation breathe in over ~45 ms so beats swell rather than flash.
+            // Tide and Constellation breathe in over ~45 ms so beats swell rather than flash.
             float a = (float)(1 - Math.Exp(-dt / 0.045));
             smoothedPulse += (pulse - smoothedPulse) * (pulse > smoothedPulse ? a : 1);
             pulse = smoothedPulse;
@@ -425,9 +425,9 @@ sealed class LightEngine
             Accent = accent,
             Streaks = streaks,
             Drop = drop,
-            EqAmount = (lumn || constellation) ? 0 : eqAmount * (extreme ? 1 : 0.5f + 0.5f * punch),
+            EqAmount = (tide || constellation) ? 0 : eqAmount * (extreme ? 1 : 0.5f + 0.5f * punch),
             Quality = s.Quality.Level(),
-            Lumn = lumn,
+            Tide = tide,
             Constellation = constellation,
         };
         Array.Copy(eq, f.Eq, 24);
@@ -441,7 +441,7 @@ sealed class LightEngine
         bool breathing = !HearingMusic && mode != AnimationMode.Still && !reduceMotion && rest < 1;
         bool settling = eqAmount > 0.003f || kick > 0.003f || drop > 0.01f || pulse > 0.003f || accent > 0.003f
             || (!breathing && MathF.Abs(level - targetLevel) > 0.003f)
-            || MathF.Abs(streaks - ((s.MovingLights && !lumn) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
+            || MathF.Abs(streaks - ((s.MovingLights && !tide) ? 1 : 0)) > 0.003f || Math.Abs(colorStepTarget - colorStep) > 0.001
             || (rest > 0 && rest < 1);
         double awakeUntil = BitConverter.Int64BitsToDouble(Interlocked.Read(ref awakeUntilBits));
         if (HearingMusic || fading || colorsMoving || settling || now < awakeUntil) WantedFrameRate = maxRate;
@@ -511,7 +511,7 @@ sealed class FlashGovernor
             float cv = Math.Clamp(star, 0, 1) * 0.62f;
             return OKLab.Linear(cv) * paletteLuminance;
         }
-        if (f.Lumn)
+        if (f.Tide)
         {
             float thr = 0.075f * (1 + 0.26f * f.Pulse * k + 0.05f * f.Level * k + 0.12f * f.Drop * k);
             const float dl = 0.018f;
@@ -521,9 +521,9 @@ sealed class FlashGovernor
             float halo = 0.06f * MathF.Exp(-dl / (thr * 0.35f));
             float profile = cut * (0.90f * thin + 1.85f * wash + halo);
             float drv = 0.62f + 0.95f * f.Pulse * k + 0.16f * f.Level * k + 0.25f * f.Drop * k;
-            float lumnGain = profile * f.Intensity * drv * 1.90f;
-            float a = 0.98f * (1 - MathF.Exp(-lumnGain * 1.85f));
-            float v = MathF.Min(1 - MathF.Exp(-lumnGain * 1.8f), a);
+            float tideGain = profile * f.Intensity * drv * 1.90f;
+            float a = 0.98f * (1 - MathF.Exp(-tideGain * 1.85f));
+            float v = MathF.Min(1 - MathF.Exp(-tideGain * 1.8f), a);
             return OKLab.Linear(v) * paletteLuminance;
         }
         const float d = 0.3f;

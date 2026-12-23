@@ -16,7 +16,7 @@ All six animation modes plus Equalizer Edges, one after another (34 s, silent):
 
 https://github.com/user-attachments/assets/49638965-370d-49cc-86ac-cf194e573b65
 
-▶ **[Full-resolution reel](../../releases/download/v1.3/BeatBorder-Screen-Modes.mp4)** (MP4, 3600 × 2338, 60 fps, 108 MB) · each mode on its own: [Music Sync](../../releases/download/v1.3/BeatBorder-Screen-musicSync.mp4) · [Lumn](../../releases/download/v1.3/BeatBorder-Screen-lumn.mp4) · [Constellation](../../releases/download/v1.3/BeatBorder-Screen-constellation.mp4) · [Equalizer Edges](../../releases/download/v1.3/BeatBorder-Screen-eq.mp4) · [Flow](../../releases/download/v1.3/BeatBorder-Screen-flow.mp4) · [Calm](../../releases/download/v1.3/BeatBorder-Screen-idle.mp4) · [Still](../../releases/download/v1.3/BeatBorder-Screen-still.mp4) · 🖼 **[Full-resolution stills](../../releases/download/v1.3/BeatBorder-Real-Stills.zip)** (ZIP, 16 MB)
+▶ **[Full-resolution reel](../../releases/download/v1.3/BeatBorder-Screen-Modes.mp4)** (MP4, 3600 × 2338, 60 fps, 108 MB) · each mode on its own: [Music Sync](../../releases/download/v1.3/BeatBorder-Screen-musicSync.mp4) · [Tide](../../releases/download/v1.3/BeatBorder-Screen-tide.mp4) · [Constellation](../../releases/download/v1.3/BeatBorder-Screen-constellation.mp4) · [Equalizer Edges](../../releases/download/v1.3/BeatBorder-Screen-eq.mp4) · [Flow](../../releases/download/v1.3/BeatBorder-Screen-flow.mp4) · [Calm](../../releases/download/v1.3/BeatBorder-Screen-idle.mp4) · [Still](../../releases/download/v1.3/BeatBorder-Screen-still.mp4) · 🖼 **[Full-resolution stills](../../releases/download/v1.3/BeatBorder-Real-Stills.zip)** (ZIP, 16 MB)
 
 ### Up close
 
@@ -39,7 +39,7 @@ Click a picture for that mode's full-resolution 10-second clip.
 <table>
 <tr>
 <td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-musicSync.mp4"><img src="docs/media/real/beatborder-music-sync.jpg" alt="Music Sync mode, recorded live" width="100%"></a><br><strong>Music Sync</strong><br><sub>Pulses with the beat of what's playing.</sub></td>
-<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-lumn.mp4"><img src="docs/media/real/beatborder-lumn.jpg" alt="Lumn mode, recorded live" width="100%"></a><br><strong>Lumn</strong><br><sub>A wide, soft two-colour wash from the album art (60 / 40) that fades in from the bezel and swells with each beat.</sub></td>
+<td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-tide.mp4"><img src="docs/media/real/beatborder-tide.jpg" alt="Tide mode, recorded live" width="100%"></a><br><strong>Tide</strong><br><sub>A wide, soft two-colour wash from the album art (60 / 40) that fades in from the bezel and swells with each beat.</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><a href="../../releases/download/v1.3/BeatBorder-Screen-constellation.mp4"><img src="docs/media/real/beatborder-constellation.jpg" alt="Constellation mode, recorded live" width="100%"></a><br><strong>Constellation</strong><br><sub>Stars link and twinkle around the rim with the beat. It's subtle on purpose and leaves the middle of the screen clear.</sub></td>
@@ -81,7 +81,7 @@ You need **macOS 26 (Tahoe) or newer** and the **Spotify desktop app** or **Appl
 ## Windows (preview)
 
 BeatBorder also runs on **Windows 10 (version 2004 or newer) and Windows 11**, with the same
-modes as macOS — Music Sync, Constellation, Lumn, Flow, Calm and Still — plus the Settings window,
+modes as macOS — Music Sync, Constellation, Tide, Flow, Calm and Still — plus the Settings window,
 Mini Player, Welcome flow, theme import/export, frame-rate and resolution presets, and the GitHub
 auto-updater. Grab **BeatBorder-Windows-x64.zip** (or **-ARM64** for Snapdragon PCs) from the
 [v1.3 release](../../releases/tag/v1.3), unzip it anywhere and run **BeatBorder.exe**.
@@ -92,7 +92,7 @@ everything else (animation, colors, glow, width, beat punch, beat delay, quality
 displays, moving lights, equalizer edges, Reduce Flashing, hide from screenshots, start with Windows).
 It uses the same beat detector, light engine and album colors as the Mac app. The song and cover come
 from Windows' media controls, and the beat from a capture of Spotify's or Apple Music's own sound
-(nothing is recorded or saved). The current build includes Lumn, True Match / Vibrant / True Whites &
+(nothing is recorded or saved). The current build includes Tide, True Match / Vibrant / True Whites &
 Blacks, white-cover accents, True White and True Black presets, and ±5 ms beat timing controls.
 With Bluetooth headphones, set Beat Delay to +200 ms.
 
@@ -103,7 +103,7 @@ something's off, the log is under right-click → More → Open Log Folder.
 
 BeatBorder for Linux lives in [`linux/`](linux/README.md). It reads the song and cover through MPRIS,
 listens to the PulseAudio/PipeWire output monitor for beats, and draws the same modes as macOS —
-Music Sync, Constellation, Lumn, Flow, Calm and Still — in a click-through X11/XWayland overlay. It
+Music Sync, Constellation, Tide, Flow, Calm and Still — in a click-through X11/XWayland overlay. It
 includes the tray menu, Settings, Welcome and Mini Player windows, True Match / Vibrant / True Whites
 & Blacks palettes, True White and True Black presets, the 24-band equalizer, theme import/export,
 frame-rate and resolution presets, and the GitHub auto-updater.
@@ -126,7 +126,7 @@ are). You can also pin it to Spotify or Apple Music in Settings. In Automatic, B
 Apple Music only once you actually play something in it.
 
 **Animation.** Music Sync pulses with the beat. With nothing playing for a few seconds it settles
-into a still glow and stops drawing until the music comes back. **Constellation** fills the rim with twinkling album-colored stars joined by fine constellation lines; the stars drift slowly, brighten in a wave around the edge, flare and multiply their links with each beat, and one shooting star circles the screen. It uses the same system-audio beat detection, skips the equalizer, lets Moving lights toggle the shooting star, and leaves the middle of the screen clear. **Lumn** draws the soft ambient wash
+into a still glow and stops drawing until the music comes back. **Constellation** fills the rim with twinkling album-colored stars joined by fine constellation lines; the stars drift slowly, brighten in a wave around the edge, flare and multiply their links with each beat, and one shooting star circles the screen. It uses the same system-audio beat detection, skips the equalizer, lets Moving lights toggle the shooting star, and leaves the middle of the screen clear. **Tide** draws the soft ambient wash
 described above: two album colors split 60/40 around the rim, a thin always-lit rim and a wide soft
 wash whose three broad lobes (plus a fine six-lobe ripple) travel around the screen, swelling wider
 and brighter with each beat. It skips the equalizer, comets and accents. Flow drifts the colors
@@ -192,8 +192,8 @@ A small, dismissible **Star BeatBorder on GitHub** link sits at the bottom of Se
   gradient is built and blended in OKLab on the CPU and shown exactly as chosen, and song changes
   crossfade the whole rim in OKLab, without a jump when the palettes have different lengths.
 - **Drawing**: a Metal shader that only touches strips along the screen edges and around the notch,
-  with the frame rate dropped whenever nothing needs to move. Lumn mode ([trylumn.xyz](https://www.trylumn.xyz/))
-  is built into the same engine: a two-color OKLab palette ring (60% primary, 40% secondary) feeds a
+  with the frame rate dropped whenever nothing needs to move. Tide mode is built into the same
+  engine: a two-color OKLab palette ring (60% primary, 40% secondary) feeds a
   thin rim (`0.90 × exp(-d / (0.018 × reach))`) and a wide shoulder wash weighted by three travelling
   lobes and a faster six-lobe ripple (`1.85 × lobe^1.35 × exp(-max(d - 0.056 × reach, 0) / (0.071 × reach))`),
   cut off at 1.42× reach. It is 1.5× the neon thickness, lights the full worst-case depth during beat
@@ -222,7 +222,7 @@ Needs the Xcode Command Line Tools only.
 ./build.sh       # builds build/BeatBorder.app
 ./package.sh     # builds a universal (Apple silicon + Intel) dist/BeatBorder.zip and .sha256
 ./beatbench.sh   # offline beat-sync bench (no audio permission needed); `./beatbench.sh check` fails on regressions
-./beatbench.sh check -mode lumn   # Lumn mode: 60/40 ring, beat swell, flash limit
+./beatbench.sh check -mode tide   # Tide mode: 60/40 ring, beat swell, flash limit
 ./beatbench.sh check -mode constellation   # Constellation: look flag, beat swell, wake, flash limit
 ./tools/palettetest.sh              # True Match / Vibrant / True Whites & Blacks palette checks
 ./tools/shadercheck.sh             # compiles the Metal shader offline

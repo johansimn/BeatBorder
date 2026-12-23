@@ -40,8 +40,8 @@ class EngineHarness:
 
 
 class LightEngineTests(unittest.TestCase):
-    def test_lumn_ring_is_60_40(self):
-        ring = LightEngine.lumn_ring([OKLab.from_srgb(hex_rgb(0xFF0000)), OKLab.from_srgb(hex_rgb(0x0000FF))])
+    def test_tide_ring_is_60_40(self):
+        ring = LightEngine.tide_ring([OKLab.from_srgb(hex_rgb(0xFF0000)), OKLab.from_srgb(hex_rgb(0x0000FF))])
         self.assertEqual(len(ring), 256)
         p, s = ring[0], ring[128]
         primary_close = sum(1 for c in ring if c.distance(p) < c.distance(s))
@@ -52,11 +52,11 @@ class LightEngineTests(unittest.TestCase):
         self.assertLess(ring[128].A, p.A - 0.1)
 
     def test_set_palette_and_album_palette_modes(self):
-        h = EngineHarness(mode=AnimationMode.LUMN)
+        h = EngineHarness(mode=AnimationMode.TIDE)
         try:
             h.engine.set_palette([hex_rgb(0xFF0000), hex_rgb(0x00FF00)])
             self.assertEqual(len(h.engine.lut_target), 256)
-            # Album regions use the same Lumn ring; in neon mode the full palette ring is built.
+            # Album regions use the same Tide ring; in neon mode the full palette ring is built.
             h.engine.set_album_palette([
                 Region(OKLab.from_srgb(hex_rgb(0xFF0000)), 0.7),
                 Region(OKLab.from_srgb(hex_rgb(0x0000FF)), 0.3),
@@ -64,7 +64,7 @@ class LightEngineTests(unittest.TestCase):
             self.assertTrue(h.engine._balances_album_colors)
             h.store.update(mode=AnimationMode.MUSIC_SYNC)
             f = h.frame()
-            self.assertFalse(f.lumn)
+            self.assertFalse(f.tide)
             self.assertEqual(len(h.engine.lut_target), 256)
         finally:
             h.close()
@@ -98,8 +98,8 @@ class LightEngineTests(unittest.TestCase):
         finally:
             h.close()
 
-    def test_lumn_swell_is_soft_and_no_equalizer(self):
-        h = EngineHarness(mode=AnimationMode.LUMN, equalizer=True, movingLights=True)
+    def test_tide_swell_is_soft_and_no_equalizer(self):
+        h = EngineHarness(mode=AnimationMode.TIDE, equalizer=True, movingLights=True)
         try:
             h.frame()
             def apply(s):
@@ -116,7 +116,7 @@ class LightEngineTests(unittest.TestCase):
             self.assertLess(pulses[0], 0.35)
             self.assertGreater(max(pulses[:5]), pulses[0])
             self.assertLess(pulses[-1], max(pulses[:5]))
-            self.assertTrue(f.lumn)
+            self.assertTrue(f.tide)
             self.assertEqual(f.eq_amount, 0.0)
             self.assertLess(f.streaks, 0.4)
         finally:
@@ -186,7 +186,7 @@ class LightEngineTests(unittest.TestCase):
         while t < 2.0:
             phase = int(t * 10) % 2
             f = LightFrame(intensity=1.0, pulse=1.0 if phase else 0.0, level=1.0, streaks=1.0,
-                           eq_amount=1.0, eq=[1.0] * 24, lumn=False)
+                           eq_amount=1.0, eq=[1.0] * 24, tide=False)
             gov.limit(f, t, 0.5, False, False)
             t += 1 / 120
         ts = sorted(gov.transitions)
@@ -207,7 +207,7 @@ class LightEngineTests(unittest.TestCase):
         for i in range(240):
             phase = 1.0 if int(t * 8) % 2 else 0.0
             f = LightFrame(intensity=1.0, pulse=phase, level=0.5, streaks=1.0, eq=[0.5] * 24,
-                           eq_amount=0.6, lumn=False)
+                           eq_amount=0.6, tide=False)
             gov.limit(f, t, 0.6, False, True)
             v = FlashGovernor.luminance(f)
             values.append(v)

@@ -137,16 +137,16 @@ sealed class TrayApp : ApplicationContext
     void UpdatePalette()
     {
         var s = Settings.Current;
-        // Lumn uses the exact two selected colors (60/40), without the neon palette's added
+        // Tide uses the exact two selected colors (60/40), without the neon palette's added
         // midpoints and dark-color lift.
-        if (s.Mode == AnimationMode.Lumn)
+        if (s.Mode == AnimationMode.Tide)
         {
             switch (s.ColorSource)
             {
                 case ColorSource.Album:
-                    var albumLumn = player.DisplayPalette(s.ColorStyle);
-                    if (albumLumn.Count == 0) engine.SetPalette(LightEngine.FallbackPalette);
-                    else engine.SetAlbumPalette(albumLumn);
+                    var albumTide = player.DisplayPalette(s.ColorStyle);
+                    if (albumTide.Count == 0) engine.SetPalette(LightEngine.FallbackPalette);
+                    else engine.SetAlbumPalette(albumTide);
                     break;
                 case ColorSource.Custom:
                     engine.SetPalette(new[] { Settings.CustomAColor, Settings.CustomBColor });
@@ -293,9 +293,9 @@ sealed class TrayApp : ApplicationContext
         displays.DropDownItems.Add(Check("All Displays", s.Displays == DisplayScope.All, () => Settings.Update(x => x.Displays = DisplayScope.All)));
         displays.DropDownItems.Add(Check("Main Display Only", s.Displays == DisplayScope.Main, () => Settings.Update(x => x.Displays = DisplayScope.Main)));
         more.DropDownItems.Add(displays);
-        bool neon = s.Mode != AnimationMode.Lumn && s.Mode != AnimationMode.Constellation;
+        bool neon = s.Mode != AnimationMode.Tide && s.Mode != AnimationMode.Constellation;
         var moving = Check("Moving Lights", s.MovingLights, () => Settings.Update(x => x.MovingLights = !x.MovingLights));
-        moving.Enabled = s.Mode != AnimationMode.Lumn;
+        moving.Enabled = s.Mode != AnimationMode.Tide;
         more.DropDownItems.Add(moving);
         var eqEdges = Check("Equalizer Edges", s.Equalizer, () => Settings.Update(x => x.Equalizer = !x.Equalizer));
         eqEdges.Enabled = neon;
@@ -315,7 +315,7 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(more);
 
         menu.Items.Add(new ToolStripSeparator());
-        string status = !s.Mode.NeedsBeat() ? "Beat Sync: off (choose Music Sync, Constellation or Lumn)"
+        string status = !s.Mode.NeedsBeat() ? "Beat Sync: off (choose Music Sync, Constellation or Tide)"
             : !s.Enabled ? "Beat Sync: off" : audio.Status;
         menu.Items.Add(new ToolStripMenuItem(status) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());

@@ -314,8 +314,8 @@ sealed class SettingsForm : Form
     void UpdateModeOptions()
     {
         var mode = Settings.Current.Mode;
-        movingCheck.Enabled = mode != AnimationMode.Lumn;
-        equalizerCheck.Enabled = mode != AnimationMode.Lumn && mode != AnimationMode.Constellation;
+        movingCheck.Enabled = mode != AnimationMode.Tide;
+        equalizerCheck.Enabled = mode != AnimationMode.Tide && mode != AnimationMode.Constellation;
     }
 
     void PickColor(int slot)

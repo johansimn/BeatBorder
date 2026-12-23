@@ -12,7 +12,7 @@ import SwiftUI
 //   render4k images <outdir>
 //   render4k video hero <out.mp4> [bitrateMbps] [fps]
 //   render4k video modes <out.mp4> [bitrateMbps] [fps]
-//   render4k video lumn <out.mp4> [bitrateMbps] [fps]
+//   render4k video tide <out.mp4> [bitrateMbps] [fps]
 //   render4k video constellation <out.mp4> [bitrateMbps] [fps]
 //   render4k bench
 
@@ -80,7 +80,7 @@ func regularRing(_ colors: [UInt32], count: Int = 256) -> [Lab] {
     }
 }
 
-func lumnRing(_ primary: UInt32, _ secondary: UInt32, count: Int = 256) -> [Lab] {
+func tideRing(_ primary: UInt32, _ secondary: UInt32, count: Int = 256) -> [Lab] {
     let p = lab(primary), s = lab(secondary)
     return (0..<count).map { i in
         let f = Float(i) / Float(count)
@@ -275,14 +275,14 @@ final class GlowCompositor {
 
 // MARK: - Styles
 
-enum RimMode { case neon, lumn, constellation }
+enum RimMode { case neon, tide, constellation }
 
 struct RimStyle {
     var mode: RimMode = .neon
     var paletteA: [UInt32] = [0x2B86C5, 0x7F5AF0, 0xFF3CAC, 0x2CB1FF]
     var paletteB: [UInt32]? = nil
-    var lumnPrimary: UInt32 = 0x7F5AF0
-    var lumnSecondary: UInt32 = 0x2CB1FF
+    var tidePrimary: UInt32 = 0x7F5AF0
+    var tideSecondary: UInt32 = 0x2CB1FF
     var eqAmount: Float = 0.35
     var streaks: Float = 1.0
     var pulseDepth: Float = 0.9
@@ -292,7 +292,7 @@ struct RimStyle {
     var dropStrength: Float = 0.25
 
     var mainRing: [Lab] {
-        if mode == .lumn { return lumnRing(lumnPrimary, lumnSecondary) }
+        if mode == .tide { return tideRing(tidePrimary, tideSecondary) }
         return regularRing(paletteA)
     }
     var altRing: [Lab]? {
@@ -325,7 +325,7 @@ func makeUniforms(style: RimStyle, t: Double, duration: Double, trail: inout Int
     u.size = SIMD2(Float(vw), Float(vh))
     u.origin = SIMD2(0, 0)
     u.stripSize = SIMD2(Float(vw), Float(vh))
-    let mult: Float = style.mode == .lumn ? 2.05 : (style.mode == .constellation ? 1.25 : 1.0)
+    let mult: Float = style.mode == .tide ? 2.05 : (style.mode == .constellation ? 1.25 : 1.0)
     u.thickness = 176 * mult
     u.corner = 110
     u.intensity = style.intensity * fade
@@ -345,7 +345,7 @@ func makeUniforms(style: RimStyle, t: Double, duration: Double, trail: inout Int
     u.drop = drop
     u.eqAmount = style.eqAmount
     u.proportionalAlbumColor = 0
-    u.mode = style.mode == .lumn ? 1 : (style.mode == .constellation ? 2 : 0)
+    u.mode = style.mode == .tide ? 1 : (style.mode == .constellation ? 2 : 0)
     trail += 1
     return u
 }
@@ -378,7 +378,7 @@ struct DesktopBackdrop {
     var title: String = "Afterglow"
     var artist: String = "Kairo & The Synths"
     var album: String = "Electric Blueprint"
-    var badgeTitle: String = "Lumn · 60/40 OKLab Wash"
+    var badgeTitle: String = "Tide · 60/40 OKLab Wash"
     var badgeDetail: String = "Wide ambient wash that swells with each beat"
     var showEQ: Bool = false
     var fpsLabel: String = "4K · 60 FPS"
@@ -1044,14 +1044,14 @@ struct BeatHowItWorksView: View {
                     ])
                     BeatDiagramCard(title: "4. Metal Drawing", tag: "EDGE STRIPS + NOTCH · 120 FPS", accent: green, bullets: [
                         ("Edge strips", "Only edges and notch are drawn."),
-                        ("Lumn & Constellation", "Wide wash and linked star field."),
+                        ("Tide & Constellation", "Wide wash and linked star field."),
                         ("Safe flashing", "Never more than 3 flashes a second."),
                     ])
                 }
                 .frame(height: 640)
             }
             HStack(spacing: 16) {
-                Text("Music Sync · Constellation · Lumn · Flow · Calm · Still — same engine on macOS and the Windows/Linux previews")
+                Text("Music Sync · Constellation · Tide · Flow · Calm · Still — same engine on macOS and the Windows/Linux previews")
                     .font(.system(size: 42, weight: .bold))
                     .foregroundStyle(.white.opacity(0.82))
                     .lineLimit(1)
@@ -1348,12 +1348,12 @@ func neonEqualizer() -> RimStyle {
              eqAmount: 1.0, streaks: 0.55, pulseDepth: 0.55, phaseSpeed: 0.045, travelSpeed: 0.045, dropStrength: 0.1)
 }
 
-func lumnStyle(primary: UInt32 = 0x7F5AF0, secondary: UInt32 = 0x22D3EE) -> RimStyle {
-    RimStyle(mode: .lumn, lumnPrimary: primary, lumnSecondary: secondary,
+func tideStyle(primary: UInt32 = 0x7F5AF0, secondary: UInt32 = 0x22D3EE) -> RimStyle {
+    RimStyle(mode: .tide, tidePrimary: primary, tideSecondary: secondary,
              eqAmount: 0, streaks: 0, pulseDepth: 0.90, intensity: 1.06, phaseSpeed: 0.04, travelSpeed: 0.40, dropStrength: 0.15)
 }
 
-// A beat peak gives the Lumn wash its widest, brightest swell for hero stills.
+// A beat peak gives the Tide wash its widest, brightest swell for hero stills.
 let beatPeakT = beatPeriod * 10.0
 
 @MainActor func stillImage(compositor: GlowCompositor, backdrop: DesktopBackdrop, style: RimStyle, at time: Double) -> CGImage? {
@@ -1369,9 +1369,9 @@ let beatPeakT = beatPeriod * 10.0
     try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 
     let heroBackdrop = DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
-                                    badgeTitle: "Lumn · 60/40 OKLab Wash",
+                                    badgeTitle: "Tide · 60/40 OKLab Wash",
                                     badgeDetail: "Wide ambient wash that swells with each beat")
-    guard let hero = stillImage(compositor: comp, backdrop: heroBackdrop, style: lumnStyle(), at: beatPeakT) else { return }
+    guard let hero = stillImage(compositor: comp, backdrop: heroBackdrop, style: tideStyle(), at: beatPeakT) else { return }
     try writePNG(hero, to: "\(outDir)/beatborder-hero-4k.png")
     try writeJPEG(hero, to: "\(outDir)/beatborder-hero-4k.jpg")
     print("wrote beatborder-hero-4k.png and .jpg")
@@ -1387,13 +1387,13 @@ let beatPeakT = beatPeriod * 10.0
     try writePNG(constellation, to: "\(outDir)/beatborder-constellation-4k.png")
     print("wrote beatborder-constellation-4k.png")
 
-    let lumnBackdrop = DesktopBackdrop(title: "Neon Harbour", artist: "Kairo & The Synths", album: "Electric Blueprint",
-                                    badgeTitle: "Lumn · 60/40 OKLab Wash",
+    let tideBackdrop = DesktopBackdrop(title: "Neon Harbour", artist: "Kairo & The Synths", album: "Electric Blueprint",
+                                    badgeTitle: "Tide · 60/40 OKLab Wash",
                                     badgeDetail: "Wide ambient wash that swells with each beat")
-    guard let lumn = stillImage(compositor: comp, backdrop: lumnBackdrop, style: lumnStyle(primary: 0xFF5C8A, secondary: 0xFFB454), at: beatPeakT - 0.18) else { return }
-    try writePNG(lumn, to: "\(outDir)/beatborder-lumn-4k.png")
-    try writeJPEG(lumn, to: "\(outDir)/beatborder-lumn-4k.jpg")
-    print("wrote beatborder-lumn-4k.png and .jpg")
+    guard let tide = stillImage(compositor: comp, backdrop: tideBackdrop, style: tideStyle(primary: 0xFF5C8A, secondary: 0xFFB454), at: beatPeakT - 0.18) else { return }
+    try writePNG(tide, to: "\(outDir)/beatborder-tide-4k.png")
+    try writeJPEG(tide, to: "\(outDir)/beatborder-tide-4k.jpg")
+    print("wrote beatborder-tide-4k.png and .jpg")
 
     let eqBackdrop = DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
                                   badgeTitle: "Equalizer Edges · 24-Band Rim",
@@ -1479,14 +1479,14 @@ struct VideoSection {
 func sections(for video: String) -> [VideoSection] {
     switch video {
     case "hero":
-        return [VideoSection(duration: 9.0, style: lumnStyle(),
+        return [VideoSection(duration: 9.0, style: tideStyle(),
                              backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
-                                                    badgeTitle: "Lumn · 60/40 OKLab Wash",
+                                                    badgeTitle: "Tide · 60/40 OKLab Wash",
                                                     badgeDetail: "Wide ambient wash that swells with each beat"))]
-    case "lumn":
-        return [VideoSection(duration: 8.0, style: lumnStyle(),
+    case "tide":
+        return [VideoSection(duration: 8.0, style: tideStyle(),
                              backdrop: DesktopBackdrop(title: "Afterglow", artist: "Kairo & The Synths", album: "Electric Blueprint",
-                                                    badgeTitle: "Lumn · 60/40 OKLab Wash",
+                                                    badgeTitle: "Tide · 60/40 OKLab Wash",
                                                     badgeDetail: "Wide ambient wash that swells with each beat"))]
     case "modes":
         return [
@@ -1523,7 +1523,7 @@ let args = CommandLine.arguments
 MainActor.assumeIsolated {
     do {
         guard args.count >= 2 else {
-            print("usage: render4k stills <outdir> | diagrams <outdir> | images <outdir> | video hero|modes|lumn|constellation <out.mp4> [mbps] [fps] | bench")
+            print("usage: render4k stills <outdir> | diagrams <outdir> | images <outdir> | video hero|modes|tide|constellation <out.mp4> [mbps] [fps] | bench")
             exit(2)
         }
         switch args[1] {

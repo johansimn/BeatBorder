@@ -33,7 +33,7 @@ struct RunResult {
     var maxFlashesPerSecond = 0
     var maxSwing: Float = 0
     var frames = 0
-    var lumnFrames = 0
+    var tideFrames = 0
     var constellationFrames = 0
     var maxPulse: Float = 0
 }
@@ -57,7 +57,7 @@ func run(_ tr: Track, hop: Int = hopSize, fps: Double = fps, latency: Double = s
     var wall = T0 + 1 / fps
     var start = 0
     var prevPulse: Float = 0, prevAccent: Float = 0, prevPulseDelta: Float = 0
-    let softRun = Settings.shared.mode == .lumn || Settings.shared.mode == .constellation
+    let softRun = Settings.shared.mode == .tide || Settings.shared.mode == .constellation
     var lastFlash = -100.0
     var lums: [(Double, Float)] = []
     var pendingResets = resets.sorted()
@@ -69,7 +69,7 @@ func run(_ tr: Track, hop: Int = hopSize, fps: Double = fps, latency: Double = s
             let t = shownTime(wall, fps: fps)
             let f = engine.frame(at: t)
             let dPulse = f.pulse - prevPulse
-            // Lumn eases its pulse in over several frames, so detect the first rising frame of
+            // Tide eases its pulse in over several frames, so detect the first rising frame of
             // each swell instead of requiring one-frame jump. Neon keeps the raw jump check.
             let rising = softRun ? (dPulse > 0.02 && prevPulseDelta <= 0) : (dPulse > 0.12)
             if rising {
@@ -79,7 +79,7 @@ func run(_ tr: Track, hop: Int = hopSize, fps: Double = fps, latency: Double = s
             }
             if f.accent - prevAccent > 0.08 { r.accentsShown += 1 }
             r.frames += 1
-            if f.lumn { r.lumnFrames += 1 }
+            if f.tide { r.tideFrames += 1 }
             if f.constellation { r.constellationFrames += 1 }
             r.maxPulse = max(r.maxPulse, f.pulse)
             prevPulse = f.pulse; prevAccent = f.accent; prevPulseDelta = dPulse
@@ -161,7 +161,7 @@ func wakeRun(_ tr: Track, latency lat: Double, silence: Double = 12) -> (first: 
     for i in mono.indices { stereo[2 * i] = mono[i]; stereo[2 * i + 1] = mono[i] }
     var running = true, wall = T0 + 1 / fps, start = 0, frames = 0
     var flashes: [Double] = [], prevPulse: Float = 0, prevPulseDelta: Float = 0
-    let softRun = Settings.shared.mode == .lumn || Settings.shared.mode == .constellation
+    let softRun = Settings.shared.mode == .tide || Settings.shared.mode == .constellation
     while start < mono.count {
         let cnt = min(512, mono.count - start)
         let bufEnd = T0 + Double(start + cnt) / SR
@@ -345,18 +345,18 @@ MainActor.assumeIsolated {
                 if (wk.first ?? 99) > 1.0 || wk.recall < 0.9 {
                     fails.append("constellation wake from rest: first flash \(wk.first.map { f2($0) } ?? "never") s, recall \(f2(wk.recall))")
                 }
-            } else if Settings.shared.mode == .lumn {
+            } else if Settings.shared.mode == .tide {
                 let lr = run(edmT)
-                if lr.lumnFrames != lr.frames || lr.frames == 0 { fails.append("lumn: frame was not marked as the Lumn look") }
-                if lr.maxPulse < 0.5 { fails.append("lumn: beat swell never fired (max pulse \(f2(Double(lr.maxPulse))))") }
-                if (lr.maxFlashesPerSecond) > 3 { fails.append("lumn: more than 3 flashes/s") }
+                if lr.tideFrames != lr.frames || lr.frames == 0 { fails.append("tide: frame was not marked as the Tide look") }
+                if lr.maxPulse < 0.5 { fails.append("tide: beat swell never fired (max pulse \(f2(Double(lr.maxPulse))))") }
+                if (lr.maxFlashesPerSecond) > 3 { fails.append("tide: more than 3 flashes/s") }
                 let ring = LightEngine()
                 ring.setPalette([NSColor(hex: 0xFF0000), NSColor(hex: 0x0000FF)])
                 var rf = ring.frame(at: T0)
                 for i in 1...90 { rf = ring.frame(at: T0 + Double(i) / 60) }
                 let primaryShare = Double(rf.lut.filter { $0.x > $0.z }.count) / Double(max(rf.lut.count, 1))
-                if abs(primaryShare - 0.6) > 0.04 { fails.append("lumn: palette share \(f2(primaryShare)) is not 60/40") }
-                if abs(rf.lut.count - LightEngine.lutSize) != 0 { fails.append("lumn: palette ring size \(rf.lut.count)") }
+                if abs(primaryShare - 0.6) > 0.04 { fails.append("tide: palette share \(f2(primaryShare)) is not 60/40") }
+                if abs(rf.lut.count - LightEngine.lutSize) != 0 { fails.append("tide: palette ring size \(rf.lut.count)") }
                 // Waking from rest: the light must come back with the music, Bluetooth latency included.
                 let wk = wakeRun(edmT, latency: 0.2)
                 if (wk.first ?? 99) > 1.0 || wk.recall < 0.9 {
@@ -364,7 +364,7 @@ MainActor.assumeIsolated {
                 }
             } else if Settings.shared.mode.needsBeat {
                 let nr = run(edmT)
-                if nr.lumnFrames != 0 { fails.append("neon mode: Lumn look leaked into another mode") }
+                if nr.tideFrames != 0 { fails.append("neon mode: Tide look leaked into another mode") }
                 let wk = wakeRun(edmT, latency: 0.2)
                 if (wk.first ?? 99) > 1.0 || wk.recall < 0.9 {
                     fails.append("wake from rest: first flash \(wk.first.map { f2($0) } ?? "never") s, recall \(f2(wk.recall))")
@@ -372,7 +372,7 @@ MainActor.assumeIsolated {
             } else {
                 // Flow, Calm and Still do not flash to the beat; make sure they stay quiet.
                 let nr = run(edmT)
-                if nr.lumnFrames != 0 { fails.append("non-beat mode: Lumn look leaked into another mode") }
+                if nr.tideFrames != 0 { fails.append("non-beat mode: Tide look leaked into another mode") }
                 if !nr.flashes.isEmpty { fails.append("non-beat mode flashed \(nr.flashes.count) times") }
             }
             // Frame-rate and resolution presets stay aligned with the other BeatBorder platforms.

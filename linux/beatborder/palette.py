@@ -3,7 +3,7 @@ windows/src/Palette.cs.
 
 The input is a flat RGB byte buffer (the caller decodes/resizes artwork with whatever image
 loader is available). The output regions are in sRGB OKLab; True Match stays faithful to the
-cover, Vibrant boosts chroma, True Whites & Blacks keeps pure white/black exact, and Lumn uses
+cover, Vibrant boosts chroma, True Whites & Blacks keeps pure white/black exact, and Tide uses
 the exact two selected colours in a 60/40 ring.
 """
 

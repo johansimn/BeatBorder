@@ -148,7 +148,7 @@ def _parse_mode(raw: Optional[str]) -> Optional[str]:
     return {
         "musicsync": AnimationMode.MUSIC_SYNC,
         "constellation": AnimationMode.CONSTELLATION,
-        "lumn": AnimationMode.LUMN,
+        "tide": AnimationMode.TIDE,
         "flow": AnimationMode.FLOW,
         "idle": AnimationMode.IDLE,
         "calm": AnimationMode.IDLE,

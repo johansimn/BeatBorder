@@ -162,13 +162,13 @@ private struct SettingsView: View {
                     ColorPicker("Gradient end", selection: colorBinding(\.customB), supportsOpacity: false)
                 }
                 LabeledSlider(title: "Glow", value: model.binding(\.intensity), range: 0.2...1.5) { "\(Int(($0 / 1.5 * 100).rounded())) %" }
-                LabeledSlider(title: s.mode == .lumn ? "Thickness" : "Width", value: model.binding(\.thickness), range: 20...500) { "\(Int($0.rounded())) pt" }
+                LabeledSlider(title: s.mode == .tide ? "Thickness" : "Width", value: model.binding(\.thickness), range: 20...500) { "\(Int($0.rounded())) pt" }
                 Toggle("Moving lights", isOn: model.binding(\.movingLights))
-                    .disabled(s.mode == .lumn)
+                    .disabled(s.mode == .tide)
                     .help(s.mode == .constellation ? "Show a shooting star along the rim." : "Bright lights that travel around the rim.")
                 Toggle("Equalizer edges", isOn: model.binding(\.equalizer))
-                    .disabled(s.mode == .lumn || s.mode == .constellation)
-                    .help(s.mode == .lumn || s.mode == .constellation ? "Used by the neon modes." : "Bass at the bottom of the screen, highs at the top.")
+                    .disabled(s.mode == .tide || s.mode == .constellation)
+                    .help(s.mode == .tide || s.mode == .constellation ? "Used by the neon modes." : "Bass at the bottom of the screen, highs at the top.")
             }
 
             Section("Performance") {
@@ -308,7 +308,7 @@ private struct SettingsView: View {
         case .waiting: return "Waiting for music"
         case .silent: return "Ready"
         case .denied: return "Needs audio access"
-        case .off: return Settings.shared.mode.needsBeat ? "Off" : "Off (choose Music Sync, Constellation or Lumn)"
+        case .off: return Settings.shared.mode.needsBeat ? "Off" : "Off (choose Music Sync, Constellation or Tide)"
         case .failed(let message): return message
         }
     }

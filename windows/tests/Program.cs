@@ -35,10 +35,10 @@ static class Program
         return new Palette.Region(lab, share, white);
     }
 
-    static List<OKLab> LumnRing(List<OKLab> labs)
+    static List<OKLab> TideRing(List<OKLab> labs)
     {
-        var mi = typeof(LightEngine).GetMethod("LumnRing", BindingFlags.NonPublic | BindingFlags.Static)
-                 ?? throw new MissingMethodException("LightEngine.LumnRing");
+        var mi = typeof(LightEngine).GetMethod("TideRing", BindingFlags.NonPublic | BindingFlags.Static)
+                 ?? throw new MissingMethodException("LightEngine.TideRing");
         return ((OKLab[])mi.Invoke(null, new object[] { labs })!).ToList();
     }
 
@@ -52,7 +52,7 @@ static class Program
             TestColorScience();
             TestAccentPalette();
             TestTrueNeutralsAndPresets();
-            TestLumnRing();
+            TestTideRing();
             TestFlashGovernor();
             TestRimRaster();
             TestBeatDetector();
@@ -169,31 +169,31 @@ static class Program
         Check(new SettingsData().ColorStyle == ColorStyle.Vibrant, "default color style unchanged");
     }
 
-    static void TestLumnRing()
+    static void TestTideRing()
     {
         var red = Lab(0xFF0000);
         var blue = Lab(0x0000FF);
-        var ring = LumnRing(new List<OKLab> { red, blue });
-        Check(ring.Count == LightEngine.LutSize, "Lumn ring has 256 stops");
-        Check(ring[0].Distance(red) < 1e-3f, "Lumn ring starts at primary");
-        Check(ring[64].Distance(red) < 1e-3f, "Lumn ring holds primary before the blend");
-        Check(ring[80].Distance(red) > 0.05f && ring[80].Distance(blue) > 0.05f, "Lumn ring blends primary to secondary");
-        Check(ring[96].Distance(blue) < 1e-3f && ring[128].Distance(blue) < 1e-3f, "Lumn ring holds secondary opposite primary");
-        Check(ring[192].Distance(red) < 1e-3f, "Lumn ring wraps back to primary");
-        Check(ring[1].Distance(ring[255]) < 1e-4f && ring[64].Distance(ring[192]) < 1e-4f, "Lumn ring is symmetric around the wrap");
-        var single = LumnRing(new List<OKLab> { red });
-        Check(single.Count == 256 && single.All(c => c.Distance(red) < 1e-3f), "single-colour Lumn ring stays uniform");
-        var empty = LumnRing(new List<OKLab>());
+        var ring = TideRing(new List<OKLab> { red, blue });
+        Check(ring.Count == LightEngine.LutSize, "Tide ring has 256 stops");
+        Check(ring[0].Distance(red) < 1e-3f, "Tide ring starts at primary");
+        Check(ring[64].Distance(red) < 1e-3f, "Tide ring holds primary before the blend");
+        Check(ring[80].Distance(red) > 0.05f && ring[80].Distance(blue) > 0.05f, "Tide ring blends primary to secondary");
+        Check(ring[96].Distance(blue) < 1e-3f && ring[128].Distance(blue) < 1e-3f, "Tide ring holds secondary opposite primary");
+        Check(ring[192].Distance(red) < 1e-3f, "Tide ring wraps back to primary");
+        Check(ring[1].Distance(ring[255]) < 1e-4f && ring[64].Distance(ring[192]) < 1e-4f, "Tide ring is symmetric around the wrap");
+        var single = TideRing(new List<OKLab> { red });
+        Check(single.Count == 256 && single.All(c => c.Distance(red) < 1e-3f), "single-colour Tide ring stays uniform");
+        var empty = TideRing(new List<OKLab>());
         Check(empty.Count == 256 && empty.All(c => float.IsFinite(c.L) && float.IsFinite(c.A) && float.IsFinite(c.B)),
-              "empty Lumn ring uses finite fallback");
+              "empty Tide ring uses finite fallback");
     }
 
     static void TestFlashGovernor()
     {
-        var lut = LumnRing(new List<OKLab> { Lab(0xFF3355), Lab(0x2266FF) }).ToArray();
+        var lut = TideRing(new List<OKLab> { Lab(0xFF3355), Lab(0x2266FF) }).ToArray();
         LightFrame BaseFrame() => new()
         {
-            Lut = lut, Intensity = 0.85f, Quality = 1, Lumn = true, Level = 0.2f, Travel = 0.2f,
+            Lut = lut, Intensity = 0.85f, Quality = 1, Tide = true, Level = 0.2f, Travel = 0.2f,
         };
         var calm = BaseFrame();
         calm.Pulse = 0;
@@ -201,10 +201,10 @@ static class Program
         hit.Pulse = 1f;
         float l0 = FlashGovernor.Luminance(calm);
         float l1 = FlashGovernor.Luminance(hit);
-        Check(float.IsFinite(l0) && l0 > 0, "Lumn luminance is positive");
-        Check(l1 > l0 * 1.05f && float.IsFinite(l1), "Lumn luminance rises with beat pulse");
+        Check(float.IsFinite(l0) && l0 > 0, "Tide luminance is positive");
+        Check(l1 > l0 * 1.05f && float.IsFinite(l1), "Tide luminance rises with beat pulse");
         float redLum = FlashGovernor.Luminance(hit, 1, 1);
-        Check(redLum >= l1, "Lumn worst-case weight never lowers luminance");
+        Check(redLum >= l1, "Tide worst-case weight never lowers luminance");
 
         var gov = new FlashGovernor();
         int suppressed = 0;
@@ -216,7 +216,7 @@ static class Program
             gov.Limit(f, 10 + i * 0.05, 0.5f, red: false, gentle: false);
             if (f.Pulse < requested - 1e-4f) suppressed++;
         }
-        Check(suppressed > 0, "flash governor limits more than three Lumn flashes per second");
+        Check(suppressed > 0, "flash governor limits more than three Tide flashes per second");
 
         var gentle = new FlashGovernor();
         int gentleSuppressed = 0;
@@ -228,7 +228,7 @@ static class Program
             gentle.Limit(f, 10 + i * 0.05, 0.5f, red: false, gentle: true);
             if (f.Pulse < requested - 1e-4f) gentleSuppressed++;
         }
-        Check(gentleSuppressed > 0, "Reduce Flashing scales Lumn beats");
+        Check(gentleSuppressed > 0, "Reduce Flashing scales Tide beats");
     }
 
     static unsafe (long nonzero, long alphaSum, bool premultiplied) RenderStats(RimRaster raster, LightFrame frame)
@@ -262,23 +262,23 @@ static class Program
 
     static void TestRimRaster()
     {
-        var lut = LumnRing(new List<OKLab> { Lab(0x8E3C81), Lab(0xE0A23C) }).ToArray();
-        LightFrame Frame(bool lumn, float pulse, int quality = 1) => new()
+        var lut = TideRing(new List<OKLab> { Lab(0x8E3C81), Lab(0xE0A23C) }).ToArray();
+        LightFrame Frame(bool tide, float pulse, int quality = 1) => new()
         {
-            Lut = lut, Intensity = 0.85f, Quality = quality, Lumn = lumn, Pulse = pulse, Level = 0.2f,
+            Lut = lut, Intensity = 0.85f, Quality = quality, Tide = tide, Pulse = pulse, Level = 0.2f,
             Travel = 0.2f, Phase = 0.1f, Streaks = 1, EqAmount = 0.5f,
             Eq = Enumerable.Range(0, 24).Select(i => 0.2f + 0.02f * i).ToArray(),
         };
 
-        var lumn = new RimRaster(320, 200, 1f, 20f, AnimationMode.Lumn);
-        var rest0 = RenderStats(lumn, Frame(true, 0f));
-        var rest1 = RenderStats(lumn, Frame(true, 1f));
-        Check(rest0.nonzero > 0 && rest1.nonzero > 0, "Lumn strips render pixels");
-        Check(rest0.premultiplied && rest1.premultiplied, "Lumn pixels stay premultiplied");
-        Check(rest1.alphaSum > rest0.alphaSum * 1.05, "Lumn wash swells with the beat pulse");
-        Check(rest1.nonzero >= rest0.nonzero, "Lumn beat swell never clips the wash");
-        Check(lumn.Strips.All(s => s.w > 0 && s.h > 0 && s.x >= 0 && s.y >= 0 && s.x + s.w <= lumn.W && s.y + s.h <= lumn.H),
-              "Lumn strips cover only the display edge");
+        var tide = new RimRaster(320, 200, 1f, 20f, AnimationMode.Tide);
+        var rest0 = RenderStats(tide, Frame(true, 0f));
+        var rest1 = RenderStats(tide, Frame(true, 1f));
+        Check(rest0.nonzero > 0 && rest1.nonzero > 0, "Tide strips render pixels");
+        Check(rest0.premultiplied && rest1.premultiplied, "Tide pixels stay premultiplied");
+        Check(rest1.alphaSum > rest0.alphaSum * 1.05, "Tide wash swells with the beat pulse");
+        Check(rest1.nonzero >= rest0.nonzero, "Tide beat swell never clips the wash");
+        Check(tide.Strips.All(s => s.w > 0 && s.h > 0 && s.x >= 0 && s.y >= 0 && s.x + s.w <= tide.W && s.y + s.h <= tide.H),
+              "Tide strips cover only the display edge");
 
         var neon = new RimRaster(320, 200, 1f, 20f, AnimationMode.MusicSync);
         var n0 = RenderStats(neon, Frame(false, 0f));
@@ -287,10 +287,10 @@ static class Program
         Check(n0.premultiplied && n1.premultiplied, "neon pixels stay premultiplied");
         Check(n1.alphaSum > n0.alphaSum, "neon pulse brightens the rim");
 
-        // Lumn is 1.5x the neon reach and its strip depth covers the worst-case 1.42x swell.
-        var shallow = new RimRaster(320, 200, 1f, 20f, AnimationMode.Lumn);
+        // Tide is 1.5x the neon reach and its strip depth covers the worst-case 1.42x swell.
+        var shallow = new RimRaster(320, 200, 1f, 20f, AnimationMode.Tide);
         var deep = new RimRaster(320, 200, 1f, 20f, AnimationMode.MusicSync);
-        Check(shallow.Depth > deep.Depth, "Lumn strip depth covers its wider wash");
+        Check(shallow.Depth > deep.Depth, "Tide strip depth covers its wider wash");
     }
 
     static float[] SynthKicks(double seconds, double bpm, out List<double> kickTimes, double leadIn = 1.0)
@@ -360,7 +360,7 @@ static class Program
         Check(AnimationMode.Constellation.NeedsBeat(), "Constellation needs beat");
         Near(AnimationMode.Constellation.TravelSpeed(), 0.075, 1e-9, "Constellation travel speed");
         Near(AnimationMode.Constellation.FlowSpeed(), 0.018, 1e-9, "Constellation flow speed");
-        Check(AnimationMode.Lumn.NeedsBeat() && !AnimationMode.Flow.NeedsBeat(), "needs-beat modes match Mac");
+        Check(AnimationMode.Tide.NeedsBeat() && !AnimationMode.Flow.NeedsBeat(), "needs-beat modes match Mac");
 
         Check(FrameRateLimit.Fps30.Title() == "30 fps" && FrameRateLimit.Fps120.Title() == "120 fps"
               && FrameRateLimit.Fps480.Title() == "480 fps", "frame rate preset titles");
@@ -397,10 +397,15 @@ static class Program
         var roundtrip = JsonSerializer.Deserialize<SettingsData>(json, Settings.Json);
         Check(roundtrip != null && roundtrip.FrameRateLimit == FrameRateLimit.Fps144 && roundtrip.Resolution == RenderResolution.K4,
               "settings JSON round-trips new presets");
-        var legacy = JsonSerializer.Deserialize<SettingsData>("{\"Mode\":\"Lumn\",\"Quality\":\"Normal\",\"Enabled\":true}", Settings.Json);
-        Check(legacy != null && legacy.Mode == AnimationMode.Lumn && legacy.Quality == Quality.Normal
+        var legacy = JsonSerializer.Deserialize<SettingsData>("{\"Mode\":\"Tide\",\"Quality\":\"Normal\",\"Enabled\":true}", Settings.Json);
+        Check(legacy != null && legacy.Mode == AnimationMode.Tide && legacy.Quality == Quality.Normal
               && legacy.FrameRateLimit == FrameRateLimit.Infinite && legacy.Resolution == RenderResolution.Native,
               "legacy settings JSON stays compatible");
+        var unknownMode = JsonSerializer.Deserialize<SettingsData>("{\"Mode\":\"Aurora\",\"Quality\":\"Normal\",\"Thickness\":90}", Settings.Json);
+        Check(unknownMode != null && unknownMode.Mode == AnimationMode.MusicSync && unknownMode.Quality == Quality.Normal
+              && unknownMode.Thickness == 90, "an unknown mode falls back to Music Sync and keeps the other settings");
+        Check(JsonSerializer.Serialize(new SettingsData { Mode = AnimationMode.Tide }, Settings.Json).Contains("\"Mode\": \"Tide\""),
+              "settings JSON writes the mode by name");
 
         var theme = ThemeIO.FromSettings(new SettingsData
         {
@@ -419,11 +424,11 @@ static class Program
 
     static void TestConstellation()
     {
-        var lut = LumnRing(new List<OKLab> { Lab(0x8E3C81), Lab(0xE0A23C) }).ToArray();
+        var lut = TideRing(new List<OKLab> { Lab(0x8E3C81), Lab(0xE0A23C) }).ToArray();
         var con = new RimRaster(320, 200, 1f, 20f, AnimationMode.Constellation);
         LightFrame FrameCon(float pulse) => new()
         {
-            Lut = lut, Intensity = 0.85f, Quality = 2, Lumn = false, Constellation = true,
+            Lut = lut, Intensity = 0.85f, Quality = 2, Tide = false, Constellation = true,
             Pulse = pulse, Level = 0.2f, Travel = 0.2f, Phase = 0.1f, Accent = 0.4f, ClockValue = 3.2f,
         };
         var c0 = RenderStats(con, FrameCon(0f));
@@ -452,7 +457,7 @@ static class Program
             _ = engine.Frame(100.0);
             var frame = engine.Frame(100.2);
             for (int i = 1; i <= 15; i++) frame = engine.Frame(100.2 + i * 0.05);
-            Check(frame.Constellation && !frame.Lumn, "LightEngine marks Constellation frames");
+            Check(frame.Constellation && !frame.Tide, "LightEngine marks Constellation frames");
             Check(engine.WantedFrameRate > 0 && engine.WantedFrameRate <= 60.01f, "FrameRateLimit caps active FPS");
             Check(frame.EqAmount == 0, "Constellation does not use the equalizer");
             Check(frame.Streaks > 0.5f, "Constellation enables shooting star when MovingLights is on");
