@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/ac987573-404b-455d-a367-b0a095ea30e4
 
 ### The film
 
-[![The BeatBorder film: a laptop in the dark with a glowing border around its display and the words now moves with the music](docs/media/film/beatborder-film.jpg)](../../releases/download/v1.3/BeatBorder-landscape-4K60.mp4)
+https://github.com/user-attachments/assets/506d58e4-334a-49b3-9150-634ff53ebf93
 
-▶ **[Watch the film in 4K](../../releases/download/v1.3/BeatBorder-landscape-4K60.mp4)** (MP4, 3840 × 2160, 60 fps, 23 s, with sound, 170 MB) · **[Vertical version](../../releases/download/v1.3/BeatBorder-vertical-4K60.mp4)** (2160 × 3840, 169 MB)
+Playing here in 1080p. Full quality: **[the film in 4K](../../releases/download/v1.3/BeatBorder-landscape-4K60.mp4)** (MP4, 3840 × 2160, 60 fps, 23 s, with sound, 170 MB) · **[Vertical version](../../releases/download/v1.3/BeatBorder-vertical-4K60.mp4)** (2160 × 3840, 169 MB)
 
 BeatBorder in 23 seconds. The app's own code drives the border's colors and movement, listening to the film's music; in places it is drawn thicker and brighter than the default. The laptop, the album sleeves and the scenes were made for the film, so it isn't a screen recording. The music is my own track, *Afterglow Signal*. Sound effects by Keeran Jagadesan (MIT).
 
