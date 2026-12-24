@@ -6,11 +6,21 @@ A glow around the edges of your Mac's (or PC's) screen that moves with your musi
 
 https://github.com/user-attachments/assets/ac987573-404b-455d-a367-b0a095ea30e4
 
-> **Every picture and clip on this page is a real screen recording of BeatBorder running on a MacBook Pro**, recorded at the display's full 3600 × 2338 and 60 fps with music playing in Spotify (the clips are scaled down to fit GitHub's 10 MB limit for videos). Nothing is rendered or mocked up. To keep the desktop clean, the recordings include only BeatBorder's light and the wallpaper; other windows, desktop icons and the Dock were left out. The notch at the top is the real one: BeatBorder lights around it.
+> **Every picture and clip on this page, apart from [the film](#the-film), is a real screen recording of BeatBorder running on a MacBook Pro**, recorded at the display's full 3600 × 2338 and 60 fps with music playing in Spotify (the clips are scaled down to fit GitHub's 10 MB limit for videos). Nothing in those recordings is rendered or mocked up. To keep the desktop clean, the recordings include only BeatBorder's light and the wallpaper; other windows, desktop icons and the Dock were left out. The notch at the top is the real one: BeatBorder lights around it.
 
 **[Download for Mac](../../releases/latest)** · [See it](#see-it) · [Windows](#windows-preview) · [Linux](#linux-preview) · [Using it](#using-it) · [How it works](#how-it-works) · [Build](#build-from-source)
 
 ## See it
+
+### The film
+
+[![The BeatBorder film: a laptop in the dark with a glowing border around its display and the words now moves with the music](docs/media/film/beatborder-film.jpg)](../../releases/download/v1.3/BeatBorder-landscape-4K60.mp4)
+
+▶ **[Watch the film in 4K](../../releases/download/v1.3/BeatBorder-landscape-4K60.mp4)** (MP4, 3840 × 2160, 60 fps, 23 s, with sound, 170 MB) · **[Vertical version](../../releases/download/v1.3/BeatBorder-vertical-4K60.mp4)** (2160 × 3840, 169 MB)
+
+BeatBorder in 23 seconds. The app's own code drives the border's colors and movement, listening to the film's music; in places it is drawn thicker and brighter than the default. The laptop, the album sleeves and the scenes were made for the film, so it isn't a screen recording. The music is my own track, *Afterglow Signal*. Sound effects by Keeran Jagadesan (MIT).
+
+### Recorded on the Mac
 
 All six animation modes plus Equalizer Edges, one after another (34 s, silent):
 
