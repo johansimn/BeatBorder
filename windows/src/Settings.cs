@@ -346,22 +346,22 @@ static class Names
 public sealed record SettingsData
 {
     public bool Enabled { get; set; } = true;
-    public AnimationMode Mode { get; set; } = AnimationMode.MusicSync;
+    public AnimationMode Mode { get; set; } = AnimationMode.Tide;
     public ColorSource ColorSource { get; set; } = ColorSource.Album;
     public ColorStyle ColorStyle { get; set; } = ColorStyle.Vibrant;
     /// Use the cover's accent colours across the rim when white covers most of the artwork.
-    public bool WhiteCoverAccents { get; set; } = false;
+    public bool WhiteCoverAccents { get; set; } = true;
     /// Overall brightness of the glow, 0.2 ... 1.5.
-    public double Intensity { get; set; } = 0.85;
+    public double Intensity { get; set; } = 1.057655125899281;
     /// Glow reach in points (1/96 inch), 20 ... 500.
-    public double Thickness { get; set; } = 60;
+    public double Thickness { get; set; } = 136.0881294964029;
     /// "Beat Punch", 0 ... 1. 0 means no beat flashes at all.
-    public double Sensitivity { get; set; } = 0.6;
+    public double Sensitivity { get; set; } = 1.0;
     public DisplayScope Displays { get; set; } = DisplayScope.All;
     public string CustomA { get; set; } = "#FF3CAC";
     public string CustomB { get; set; } = "#2B86C5";
     /// Extra delay applied to beats, in milliseconds (Bluetooth headphones need 150-250).
-    public double SyncOffset { get; set; } = 0;
+    public double SyncOffset { get; set; } = -10.0;
     public bool HideFromCapture { get; set; } = false;
     public bool MovingLights { get; set; } = true;
     public bool Equalizer { get; set; } = true;

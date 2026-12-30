@@ -386,6 +386,12 @@ static class Program
         Near(RenderResolution.P360.RenderScale(7680, 4320, 2, Quality.Extreme), 0.125, 1e-5, "360p clamps at minimum scale");
 
         var defaults = new SettingsData();
+        Check(defaults.Enabled && defaults.Mode == AnimationMode.Tide && defaults.ColorSource == ColorSource.Album
+              && defaults.ColorStyle == ColorStyle.Vibrant && defaults.WhiteCoverAccents, "fresh settings use the Tide album-color preset");
+        Near(defaults.Intensity, 1.057655125899281, 1e-10, "fresh glow intensity");
+        Near(defaults.Thickness, 136.0881294964029, 1e-10, "fresh glow width");
+        Near(defaults.Sensitivity, 1.0, 1e-10, "fresh beat punch");
+        Near(defaults.SyncOffset, -10.0, 1e-10, "fresh beat delay");
         Check(defaults.Quality == Quality.Extreme, "fresh settings default to Maximum quality");
         Check(defaults.FrameRateLimit == FrameRateLimit.Infinite, "fresh settings default to Infinite fps");
         Check(defaults.Resolution == RenderResolution.Native, "fresh settings default to Native resolution");

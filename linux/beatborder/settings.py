@@ -348,19 +348,19 @@ class ColorMatch:
 @dataclass
 class SettingsData:
     enabled: bool = True
-    mode: str = AnimationMode.MUSIC_SYNC
+    mode: str = AnimationMode.TIDE
     colorSource: str = ColorSource.ALBUM
     colorStyle: str = ColorStyle.VIBRANT
-    whiteCoverAccents: bool = False
-    intensity: float = 0.85            # 0.2 ... 1.5
-    thickness: float = 60.0            # 20 ... 500
-    sensitivity: float = 0.6           # "Beat Punch", 0 ... 1
+    whiteCoverAccents: bool = True
+    intensity: float = 1.057655125899281            # 0.2 ... 1.5
+    thickness: float = 136.0881294964029            # 20 ... 500
+    sensitivity: float = 1.0           # "Beat Punch", 0 ... 1
     displays: str = DisplayScope.ALL_DISPLAYS
     hdr: bool = False
     customA: str = "#FF3CAC"
     customB: str = "#2B86C5"
     miniPlayer: bool = False
-    syncOffset: float = 0.0            # ms, extra delay (Bluetooth needs +150..250)
+    syncOffset: float = -10.0            # ms, extra delay (Bluetooth needs +150..250)
     hideFromCapture: bool = False
     movingLights: bool = True
     equalizer: bool = True

@@ -262,11 +262,11 @@ enum DisplayScope: String, CaseIterable {
 /// The values the renderer reads every frame, cached so a frame never touches UserDefaults.
 struct RenderSettings {
     var enabled = true
-    var mode = AnimationMode.musicSync
+    var mode = AnimationMode.tide
     var colorStyle = ColorStyle.vibrant
-    var intensity = 0.85
-    var thickness = 60.0
-    var sensitivity = 0.6
+    var intensity = 1.057655125899281
+    var thickness = 136.0881294964029
+    var sensitivity = 1.0
     var quality = Quality.extreme
     var frameRateLimit = FrameRateLimit.infinite
     var resolution = RenderResolution.native
@@ -288,19 +288,19 @@ final class Settings {
     private init() {
         d.register(defaults: [
             "enabled": true,
-            "mode": AnimationMode.musicSync.rawValue,
+            "mode": AnimationMode.tide.rawValue,
             "colorSource": ColorSource.album.rawValue,
             "colorStyle": ColorStyle.vibrant.rawValue,
-            "whiteCoverAccents": false,
-            "intensity": 0.85,
-            "thickness": 60.0,
-            "sensitivity": 0.6,
+            "whiteCoverAccents": true,
+            "intensity": 1.057655125899281,
+            "thickness": 136.0881294964029,
+            "sensitivity": 1.0,
             "displays": DisplayScope.all.rawValue,
-            "hdr": false,
+            "hdr": true,
             "customA": NSColor(hex: 0xFF3CAC).hexString,
             "customB": NSColor(hex: 0x2B86C5).hexString,
             "miniPlayer": false,
-            "syncOffset": 0.0,
+            "syncOffset": -10.0,
             "hideFromCapture": false,
             "movingLights": true,
             "equalizer": true,
